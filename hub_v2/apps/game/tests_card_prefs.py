@@ -48,11 +48,11 @@ class CardPrefsTests(TestCase):
     def test_settings_are_checked(self):
         s = card_prefs.clean_settings({"display_name": "  Minha   conta  ", "tag": "x" * 50, "accent": "red",
                                        "indicators": ["gold", "nope"], "default_tab": "military", "density": "compact",
-                                       "theme": "sea", "background": "image", "texture": "waves", "intensity": 500,
+                                       "theme": "military", "background": "image", "animation": "embers", "intensity": 500,
                                        "color1": "#zzzzzz"})
         self.assertEqual((s["display_name"], len(s["tag"]), s["accent"], s["indicators"]), ("Minha conta", 20, "", ["gold"]))
         self.assertEqual((s["default_tab"], s["density"], s["theme"], s["intensity"], s["color1"]),
-                         ("military", "compact", "sea", 100, card_prefs.DEFAULTS["color1"]))
+                         ("military", "compact", "military", 100, card_prefs.DEFAULTS["color1"]))
 
     def test_the_order_is_kept_per_user(self):
         ids = [str(self.gas[2].pk), str(self.gas[0].pk), str(self.gas[1].pk)]

@@ -4,8 +4,9 @@ What is kept per user and account (DashboardCardPref):
 - the card's place in the list (dragged by its handle);
 - its settings: display name, tag, accent color, which indicators show in the header, the tab it opens on, density
   and whether it starts collapsed;
-- its style: a theme (colors and a texture), the background (none, gradient, color, or one of the user's images),
-  the texture, an animation with its intensity, and the image's opacity.
+- its style: a theme (one of the standard images with an animation that suits it), the background (none, gradient,
+  color, the theme's image or one of the user's own), an animation with its intensity, and the image's opacity. The
+  image sits behind the card's header only; the page measures whether it is light or dark and sets the text to match.
 
 The images are the user's own gallery (CardImage): files in the persistent media folder, reduced and re-encoded by
 the hub (no metadata, no other format survives), served only to their owner. The style itself is drawn by the page
@@ -26,24 +27,24 @@ ACCENTS = ("#c9a227", "#8b5e34", "#5f8f3e", "#4f86b9", "#2f7f78", "#b5523b", "#8
 INDICATORS = (("gold", "Ouro"), ("points", "Pontos"), ("income", "Renda/h"), ("wine", "Vinho/h"),
               ("transport", "Transportes"), ("updated", "Última atualização"))
 TABS = ("cities", "military", "buildings")
-# the standard themes: colors and a texture only (the images are the user's own)
+# the standard themes: Rodrigo's images (static/game/themes), each with an animation and an accent that suit it
 THEMES = {
-    "classic": {"label": "Clássico", "background": "none", "color1": "#fbe9c9", "color2": "#e9d3a8", "texture": "none", "accent": ""},
-    "parchment": {"label": "Pergaminho", "background": "gradient", "color1": "#f8e7c4", "color2": "#e2c48f", "texture": "map", "accent": "#8b5e34"},
-    "sea": {"label": "Mar", "background": "gradient", "color1": "#dcefff", "color2": "#8fc1e3", "texture": "waves", "accent": "#4f86b9"},
-    "forest": {"label": "Floresta", "background": "gradient", "color1": "#e6f1d8", "color2": "#a9cc86", "texture": "lines", "accent": "#5f8f3e"},
-    "ember": {"label": "Brasa", "background": "gradient", "color1": "#fbe3d3", "color2": "#e39a78", "texture": "scratches", "accent": "#b5523b"},
-    "lavender": {"label": "Lavanda", "background": "gradient", "color1": "#f1ecfb", "color2": "#c8b6ea", "texture": "lines", "accent": "#8a6bb5"},
+    "classic": {"texture": "none", "label": "Clássico", "image": "", "animation": "none", "accent": ""},
+    "nautical": {"texture": "map", "label": "Náutico", "image": "game/themes/nautico.jpg", "animation": "waves", "accent": "#8b5e34"},
+    "military": {"texture": "scribbles", "label": "Militar", "image": "game/themes/militar.jpg", "animation": "embers", "accent": "#b5523b"},
+    "temple": {"texture": "lines", "label": "Templo", "image": "game/themes/templo.jpg", "animation": "mist", "accent": "#4f86b9"},
+    "black_gold": {"texture": "lines", "label": "Ouro negro", "image": "game/themes/ouro_negro.jpg", "animation": "sparkles", "accent": "#c9a227"},
+    "white_gold": {"texture": "waves", "label": "Ouro branco", "image": "game/themes/ouro_branco.jpg", "animation": "sparkles", "accent": "#c9a227"},
 }
 BACKGROUNDS = ("none", "gradient", "color", "image")
-TEXTURES = ("none", "lines", "waves", "map", "scratches")
-ANIMATIONS = ("none", "glow", "shimmer")
+ANIMATIONS = ("none", "glow", "shimmer", "embers", "sparkles", "stars", "waves", "mist")
+TEXTURES = ("none", "lines", "waves", "map", "scribbles")   # drawn and animated by the page (vector, not a tile)
 
 DEFAULTS = {
     "display_name": "", "tag": "", "accent": "", "indicators": [key for key, _label in INDICATORS],
     "default_tab": "cities", "density": "normal", "collapsed": False,
     "theme": "classic", "background": "none", "color1": "#fbe9c9", "color2": "#e9d3a8", "texture": "none",
-    "animation": "none", "hover_only": True, "intensity": 60, "image_opacity": 45,
+    "animation": "none", "hover_only": False, "intensity": 60, "image_opacity": 85,
 }
 
 MAX_UPLOAD_BYTES = 8 * 1024 * 1024     # what the browser may send
@@ -84,10 +85,16 @@ def clean_settings(data) -> dict:
         out[key] = value if _HEX.match(value) else DEFAULTS[key]
     out["texture"] = data.get("texture") if data.get("texture") in TEXTURES else "none"
     out["animation"] = data.get("animation") if data.get("animation") in ANIMATIONS else "none"
-    out["hover_only"] = bool(data.get("hover_only", True))
+    out["hover_only"] = bool(data.get("hover_only", False))
     out["intensity"] = _int(data.get("intensity"), 0, 100, DEFAULTS["intensity"])
     out["image_opacity"] = _int(data.get("image_opacity"), 0, 100, DEFAULTS["image_opacity"])
     return out
+
+
+def themes_for_ui() -> dict:
+    from django.templatetags.static import static
+
+    return {key: {**theme, "image_url": static(theme["image"]) if theme["image"] else ""} for key, theme in THEMES.items()}
 
 
 # ── the user's images ──────────────────────────────────────────────────────────────────────────────────────────

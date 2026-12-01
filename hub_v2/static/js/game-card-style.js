@@ -1,15 +1,117 @@
 /* N-274: the account cards of the Painel do Jogo — the user's style drawn on each card (the preview and the saved
-   look are this same code), and the order changed by dragging a card by its handle. */
+   look are this same code), and the order changed by dragging a card by its handle.
+
+   The image sits in a band behind the card's header (the table stays on the paper); the page measures whether that
+   band is light or dark and sets the header text to match; the indicators sit on a light pill so the game's icons
+   read on any image. */
 (function () {
   'use strict';
 
-  const PAPER = '255,253,248';
-  const TEXTURES = {
-    lines: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12'%3E%3Cpath d='M0 12L12 0' stroke='%235a4630' stroke-width='0.7'/%3E%3C/svg%3E\")",
-    waves: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='40' height='14'%3E%3Cpath d='M0 7 Q10 0 20 7 T40 7' fill='none' stroke='%232f6f9f' stroke-width='0.9'/%3E%3C/svg%3E\")",
-    map: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='64' height='64'%3E%3Cpath d='M0 32H64M32 0V64' stroke='%235a4630' stroke-width='0.5'/%3E%3Cpath d='M6 54C20 38 36 48 58 10' fill='none' stroke='%235a4630' stroke-width='0.9' stroke-dasharray='3 3'/%3E%3Ccircle cx='58' cy='10' r='2' fill='none' stroke='%235a4630' stroke-width='0.8'/%3E%3C/svg%3E\")",
-    scratches: "url(\"data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='54' height='54'%3E%3Cpath d='M3 10l15-6M22 42l18-9M31 13l11 4M8 31l6 11M40 50l9-4' stroke='%236b3b2a' stroke-width='0.9' stroke-linecap='round'/%3E%3C/svg%3E\")",
-  };
+  let UI = null;
+  function ui() {
+    if (UI) return UI;
+    const el = document.getElementById('gc-ui');
+    try { UI = el ? JSON.parse(el.textContent) : { themes: {} }; } catch (e) { UI = { themes: {} }; }
+    return UI;
+  }
+
+  const ANIMATIONS = ['glow', 'shimmer', 'embers', 'sparkles', 'stars', 'waves', 'mist'];
+  const lumaCache = {};
+
+  function hexLuma(hex) {
+    const m = /^#?([0-9a-f]{2})([0-9a-f]{2})([0-9a-f]{2})$/i.exec(hex || '');
+    if (!m) return 1;
+    const [r, g, b] = [m[1], m[2], m[3]].map((x) => parseInt(x, 16) / 255);
+    return 0.2126 * r + 0.7152 * g + 0.0722 * b;
+  }
+
+  /* average lightness of the top band of an image (same origin: our static files and the user's own images) */
+  function imageLuma(url) {
+    if (lumaCache[url] !== undefined) return Promise.resolve(lumaCache[url]);
+    return new Promise((resolve) => {
+      const img = new Image();
+      img.onload = () => {
+        try {
+          const c = document.createElement('canvas');
+          c.width = 48; c.height = 12;
+          const ctx = c.getContext('2d');
+          ctx.drawImage(img, 0, 0, img.naturalWidth, img.naturalHeight * 0.45, 0, 0, 48, 12);
+          const d = ctx.getImageData(0, 0, 48, 12).data;
+          let sum = 0;
+          for (let i = 0; i < d.length; i += 4) sum += 0.2126 * d[i] + 0.7152 * d[i + 1] + 0.0722 * d[i + 2];
+          lumaCache[url] = sum / (d.length / 4) / 255;
+        } catch (e) { lumaCache[url] = 1; }
+        resolve(lumaCache[url]);
+      };
+      img.onerror = () => { lumaCache[url] = 1; resolve(1); };
+      img.src = url;
+    });
+  }
+
+  /* the textures: vector drawings with movement (not a repeated tile), stroked in --gc-tex */
+  function wavePath(width, base, amp, period, phase) {
+    let d = `M0 ${base}`;
+    for (let x = 0; x <= width; x += 20) d += ` L${x} ${(base + amp * Math.sin((2 * Math.PI * x) / period + phase)).toFixed(1)}`;
+    return d;
+  }
+
+  function texture(kind) {
+    const grad = '<defs><linearGradient id="gcg" x1="0" x2="1"><stop offset="0" stop-color="currentColor" stop-opacity="0"/>'
+      + '<stop offset=".25" stop-color="currentColor" stop-opacity="1"/><stop offset=".75" stop-color="currentColor" stop-opacity="1"/>'
+      + '<stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient>'
+      + '<linearGradient id="gcf" x1="0" y1="0" x2="0" y2="1"><stop offset="0" stop-color="currentColor" stop-opacity=".32"/>'
+      + '<stop offset="1" stop-color="currentColor" stop-opacity="0"/></linearGradient></defs>';
+    if (kind === 'lines') {
+      let paths = '';
+      for (let i = 0; i < 14; i++) {
+        const y = 8 + i * 11;
+        paths += `<path class="gc-silk" style="animation-duration:${10 + (i % 5) * 3}s;animation-delay:-${i * 1.7}s" `
+          + `d="M-120 ${y} C 180 ${y - 38 + i * 2}, 420 ${y + 46}, 700 ${y - 8} S 1080 ${y + 34}, 1320 ${y - 22}" `
+          + `stroke="url(#gcg)" stroke-width="${(0.9 + (i % 3) * 0.55).toFixed(2)}" fill="none"/>`;
+      }
+      return `<svg viewBox="0 0 1200 160" preserveAspectRatio="none">${grad}${paths}</svg>`;
+    }
+    if (kind === 'waves') {
+      const layers = [[118, 10, 400, 0, 34, 1], [96, 14, 600, 1.2, 24, 1.4], [130, 8, 300, 2.4, 16, 1.8]];
+      const g = layers.map(([base, amp, period, phase, dur, w]) => {
+        const line = wavePath(2400, base, amp, period, phase);
+        return `<g class="gc-tide" style="animation-duration:${dur}s"><path d="${line} L2400 160 L0 160 Z" fill="url(#gcf)"/>`
+          + `<path d="${line}" stroke="currentColor" stroke-width="${w}" fill="none" stroke-opacity=".9"/></g>`;
+      }).join('');
+      return `<svg viewBox="0 0 1200 160" preserveAspectRatio="none">${grad}${g}</svg>`;
+    }
+    if (kind === 'map') {
+      let grid = '';
+      for (let x = 0; x <= 1200; x += 60) grid += `<path d="M${x} 0V160" />`;
+      for (let y = 20; y <= 160; y += 60) grid += `<path d="M0 ${y}H1200" />`;
+      const star = [0, 45, 90, 135, 180, 225, 270, 315].map((a) => {
+        const long = a % 90 === 0; const r = long ? 52 : 30; const rad = (a - 90) * Math.PI / 180;
+        const x = (r * Math.cos(rad)).toFixed(1); const y = (r * Math.sin(rad)).toFixed(1);
+        const l = (6 * Math.cos(rad + Math.PI / 2)).toFixed(1); const m = (6 * Math.sin(rad + Math.PI / 2)).toFixed(1);
+        return `<path d="M${l} ${m} L${x} ${y} L${-l} ${-m} Z" fill="currentColor" fill-opacity="${long ? '.55' : '.3'}"/>`;
+      }).join('');
+      return `<svg viewBox="0 0 1200 160" preserveAspectRatio="xMidYMid slice">${grad}`
+        + `<g stroke="currentColor" stroke-width=".8" stroke-opacity=".45">${grid}</g>`
+        + `<path class="gc-route" d="M40 138 C 220 70, 360 150, 540 92 S 860 30, 1010 74" stroke="currentColor" stroke-width="2.4" fill="none" stroke-dasharray="8 10" stroke-linecap="round"/>`
+        + `<g transform="translate(1010 74)"><circle class="gc-pulse" r="7" fill="currentColor"/><circle r="3.2" fill="currentColor"/></g>`
+        + `<g transform="translate(1110 80)"><g class="gc-rose"><circle r="60" fill="none" stroke="currentColor" stroke-opacity=".45"/>`
+        + `<circle r="44" fill="none" stroke="currentColor" stroke-opacity=".3" stroke-dasharray="2 4"/>${star}</g></g></svg>`;
+    }
+    if (kind === 'scribbles') {
+      const strokes = [
+        'M60 120 C 90 60, 150 140, 190 70 S 260 40, 300 90',
+        'M380 40 q 30 50 70 10 t 80 20 t 60 -30',
+        'M560 130 C 600 80, 640 150, 700 100 S 790 60, 820 120',
+        'M880 50 c 40 -20 70 40 110 10 s 60 30 100 -10',
+        'M240 150 l 30 -24 l 18 20 l 26 -30',
+        'M1000 140 C 1030 100, 1080 150, 1120 110',
+      ];
+      const paths = strokes.map((d, i) => `<path class="gc-ink" pathLength="1" style="animation-delay:${(i * 1.3).toFixed(1)}s" d="${d}" `
+        + `stroke="currentColor" stroke-width="${(1.8 + (i % 3) * 0.8).toFixed(1)}" fill="none" stroke-linecap="round" stroke-linejoin="round"/>`).join('');
+      return `<svg viewBox="0 0 1200 160" preserveAspectRatio="none">${paths}</svg>`;
+    }
+    return '';
+  }
 
   function layer(card, cls) {
     let el = card.querySelector(':scope > .' + cls);
@@ -22,38 +124,56 @@
     return el;
   }
 
-  /* draw the style on a card: s = the saved settings, imageUrl = the user's image (or '') */
+  function themeImage(s) {
+    const t = (ui().themes || {})[s.theme];
+    return t && t.image_url ? t.image_url : '';
+  }
+
+  /* draw the style on a card: s = the saved settings, imageUrl = the user's own image (or '' for the theme's) */
   function apply(card, s, imageUrl) {
     if (!card || !s) return;
-    const alert = card.classList.contains('under-attack') || card.dataset.alert === '1';
     card.classList.add('gc-card');
     card.classList.toggle('gc-compact', s.density === 'compact');
-    card.style.setProperty('--gc-accent', s.accent || 'transparent');
-    card.classList.toggle('gc-accented', !!s.accent && !alert);
+    card.style.setProperty('--gc-accent', s.accent || '#c9a227');
+    card.classList.toggle('gc-accented', !!s.accent && !card.classList.contains('under-attack') && card.dataset.alert !== '1');
+
+    const head = card.querySelector('.gc-head');
+    if (head) card.style.setProperty('--gc-band', `${head.offsetHeight + 22}px`);
 
     const bg = layer(card, 'gc-bg');
     const tex = layer(card, 'gc-tex');
     const fx = layer(card, 'gc-fx');
+    const kind = ['lines', 'waves', 'map', 'scribbles'].includes(s.texture) ? s.texture : '';
+    if (tex.dataset.kind !== kind) { tex.innerHTML = texture(kind); tex.dataset.kind = kind; }
+    const opacity = Math.max(0, Math.min(100, Number(s.image_opacity))) / 100;
+    const url = s.background === 'image' ? (imageUrl || themeImage(s)) : '';
     let background = '';
-    let opacity = 1;
-    if (s.background === 'gradient') background = `linear-gradient(120deg, ${s.color1}, ${s.color2})`;
+    if (s.background === 'gradient') background = `linear-gradient(110deg, ${s.color1}, ${s.color2})`;
     else if (s.background === 'color') background = s.color1;
-    else if (s.background === 'image' && imageUrl) {
-      background = `url("${imageUrl}") center / cover no-repeat`;
-      opacity = Math.max(0, Math.min(100, Number(s.image_opacity))) / 100;
-    }
+    else if (url) background = `url("${url}") center / cover no-repeat`;
     bg.style.background = background;
-    bg.style.opacity = background ? String(opacity) : '0';
+    bg.style.opacity = background ? String(url ? opacity : 1) : '0';
+    card.classList.toggle('gc-imaged', !!background);
+
+    const setTone = (luma) => {
+      // what the eye sees: the band over the paper, at the opacity chosen
+      const seen = background ? luma * (url ? opacity : 1) + (url ? (1 - opacity) * 0.98 : 0) : 1;
+      const dark = seen < 0.55;
+      card.classList.toggle('gc-dark', dark);
+      card.style.setProperty('--gc-tex', dark ? 'rgba(255,240,214,.95)' : (s.accent || '#8b5e34'));
+    };
+    if (url) imageLuma(url).then(setTone);
+    else if (s.background === 'gradient') setTone((hexLuma(s.color1) + hexLuma(s.color2)) / 2);
+    else if (s.background === 'color') setTone(hexLuma(s.color1));
+    else setTone(1);
 
     const intensity = Math.max(0, Math.min(100, Number(s.intensity))) / 100;
-    tex.style.backgroundImage = TEXTURES[s.texture] || 'none';
-    tex.style.opacity = TEXTURES[s.texture] ? String(0.08 + 0.32 * intensity) : '0';
-
-    card.classList.remove('gc-anim-glow', 'gc-anim-shimmer');
-    if (s.animation === 'glow' || s.animation === 'shimmer') card.classList.add('gc-anim-' + s.animation);
-    card.classList.toggle('gc-hover-only', !!s.hover_only);
     card.style.setProperty('--gc-int', String(intensity));
-    fx.style.display = s.animation === 'shimmer' ? '' : 'none';
+    tex.style.opacity = kind ? String(0.18 + 0.62 * intensity) : '0';
+    ANIMATIONS.forEach((a) => card.classList.remove('gc-anim-' + a));
+    if (ANIMATIONS.includes(s.animation)) card.classList.add('gc-anim-' + s.animation);
+    card.classList.toggle('gc-hover-only', !!s.hover_only);
+    fx.style.display = ANIMATIONS.includes(s.animation) && s.animation !== 'glow' ? '' : 'none';
 
     // what the header shows
     const name = card.querySelector('[data-gc="name"]');
@@ -84,6 +204,10 @@
     return m ? decodeURIComponent(m[1]) : '';
   }
 
+  function toast(type, message) {
+    window.dispatchEvent(new CustomEvent('toast', { detail: { type, message } }));
+  }
+
   function saveOrder(list) {
     const body = new URLSearchParams();
     list.querySelectorAll(':scope > .game-card').forEach((c) => body.append('ids[]', c.dataset.gameAccount));
@@ -92,10 +216,8 @@
       headers: { 'X-CSRFToken': csrf(), 'Content-Type': 'application/x-www-form-urlencoded' },
     }).then((r) => {
       if (!r.ok) throw new Error();
-      window.dispatchEvent(new CustomEvent('toast', { detail: { type: 'success', message: 'Ordem salva.' } }));
-    }).catch(() => {
-      window.dispatchEvent(new CustomEvent('toast', { detail: { type: 'error', message: 'Não foi possível salvar a ordem.' } }));
-    });
+      toast('success', 'Ordem salva.');
+    }).catch(() => toast('error', 'Não foi possível salvar a ordem.'));
   }
 
   /* drag a card by its handle; a dashed slot shows where it lands */
@@ -148,8 +270,7 @@
     const list = card && card.parentElement;
     if (!list) return;
     const cards = Array.from(list.querySelectorAll(':scope > .game-card'));
-    const at = cards.indexOf(card);
-    const to = at + step;
+    const to = cards.indexOf(card) + step;
     if (to < 0 || to >= cards.length) return;
     if (step < 0) list.insertBefore(card, cards[to]);
     else list.insertBefore(card, cards[to].nextSibling);
@@ -158,6 +279,7 @@
   }
 
   function init() {
+    UI = null;
     document.querySelectorAll('.game-card[data-pref]').forEach((card) => apply(card, settingsOf(card), card.dataset.prefImage || ''));
     const list = document.getElementById('gc-list');
     if (list && !list.dataset.sortable) {
@@ -166,15 +288,19 @@
     }
   }
 
-  window.GameCards = { apply, cardOf, settingsOf, csrf, move, init };
+  window.GameCards = { apply, cardOf, settingsOf, csrf, toast, move, init, ui };
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
   document.addEventListener('htmx:afterSettle', init);
+  window.addEventListener('resize', () => document.querySelectorAll('.game-card.gc-card').forEach((card) => {
+    const head = card.querySelector('.gc-head');
+    if (head) card.style.setProperty('--gc-band', `${head.offsetHeight + 22}px`);
+  }));
 })();
 
 /* N-274: the panel that edits one card (Conta / Estilo), opened by the gear on the card */
 function cardCustomizer() {
-  const ui = JSON.parse(document.getElementById('gc-ui').textContent || '{}');
+  const ui = GameCards.ui();
   return {
     ui, open: false, section: 'account', id: '', title: '', player: '', card: null,
     s: {}, original: {}, imageId: '', imageUrl: '', originalImage: { id: '', url: '' },
@@ -199,7 +325,11 @@ function cardCustomizer() {
     },
     pickTheme(key) {
       const t = this.ui.themes[key];
-      Object.assign(this.s, { theme: key, background: t.background, color1: t.color1, color2: t.color2, texture: t.texture });
+      this.s.theme = key;
+      this.imageId = ''; this.imageUrl = '';
+      this.s.background = t.image_url ? 'image' : 'none';
+      this.s.animation = t.animation || 'none';
+      this.s.texture = t.texture || 'none';
       if (t.accent) this.s.accent = t.accent;
       this.preview();
     },
@@ -219,7 +349,7 @@ function cardCustomizer() {
       } catch (e) { this.error = e.message; } finally { this.uploading = false; }
     },
     async removeImage(img) {
-      if (!confirm('Apagar esta imagem da galeria? Os cartões que a usam ficam sem imagem.')) return;
+      if (!confirm('Apagar esta imagem da galeria? Os cartões que a usam voltam para a imagem do tema.')) return;
       const r = await fetch(img.url.split('?')[0] + 'delete/', { method: 'POST', headers: { 'X-CSRFToken': GameCards.csrf() } });
       if (!r.ok) { this.error = 'Não foi possível apagar a imagem.'; return; }
       this.ui.gallery = this.ui.gallery.filter((i) => i.id !== img.id);
@@ -239,17 +369,24 @@ function cardCustomizer() {
         this.card.dataset.pref = JSON.stringify(data.settings);
         this.card.dataset.prefImage = data.image_url || ''; this.card.dataset.prefImageId = data.image_id || '';
         GameCards.apply(this.card, data.settings, data.image_url || '');
-        window.dispatchEvent(new CustomEvent('toast', { detail: { type: 'success', message: 'Cartão salvo.' } }));
+        GameCards.toast('success', 'Cartão salvo.');
         return data;
       } catch (e) { this.error = e.message; return null; } finally { this.saving = false; }
     },
     async save() {
       const body = new URLSearchParams({ settings: JSON.stringify(this.s), image: this.imageId || '' });
-      if (await this.post(body)) { this.original = JSON.parse(JSON.stringify(this.s)); this.originalImage = { id: this.imageId, url: this.imageUrl }; this.open = false; }
+      if (await this.post(body)) {
+        this.original = JSON.parse(JSON.stringify(this.s));
+        this.originalImage = { id: this.imageId, url: this.imageUrl };
+        this.open = false;
+      }
     },
     async reset() {
       const data = await this.post(new URLSearchParams({ reset: '1' }));
-      if (data) { this.s = data.settings; this.original = JSON.parse(JSON.stringify(data.settings)); this.imageId = ''; this.imageUrl = ''; this.originalImage = { id: '', url: '' }; }
+      if (data) {
+        this.s = data.settings; this.original = JSON.parse(JSON.stringify(data.settings));
+        this.imageId = ''; this.imageUrl = ''; this.originalImage = { id: '', url: '' };
+      }
     },
     close() {
       if (!this.open) return;

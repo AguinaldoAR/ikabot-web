@@ -601,7 +601,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         from apps.game.services import card_prefs
 
         ctx["account_cards"] = card_prefs.apply(ctx.get("account_cards") or [], self.request.user)
-        ctx["card_ui"] = {"themes": card_prefs.THEMES, "accents": card_prefs.ACCENTS,
+        ctx["card_ui"] = {"themes": card_prefs.themes_for_ui(), "accents": card_prefs.ACCENTS,
                           "indicators": [{"key": k, "label": label} for k, label in card_prefs.INDICATORS],
                           "gallery": card_prefs.gallery(self.request.user),
                           "urls": {"order": reverse("game:card-order"), "upload": reverse("game:card-image-upload")}}

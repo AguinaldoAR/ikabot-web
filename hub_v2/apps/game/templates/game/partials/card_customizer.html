@@ -1,43 +1,114 @@
 {# N-274: personalizar o cartão de uma conta — aba Conta (nome, etiqueta, cor, indicadores, aba, densidade) e aba Estilo (tema, fundo, textura, animação); prévia ao vivo no próprio cartão #}
 {{ card_ui|json_script:"gc-ui" }}
 <style>
-  .game-card.gc-card { position: relative; overflow: hidden; isolation: isolate; }
+  /* the card: the style lives in a band behind the header; the table stays on the paper */
+  /* no overflow: hidden on the card — its tooltips (resources, points, income) must go past its edge */
+  .game-card.gc-card { position: relative; isolation: isolate; --gc-band: 96px; }
   .game-card.gc-card > .gc-bg, .game-card.gc-card > .gc-tex, .game-card.gc-card > .gc-fx {
-    position: absolute; left: 0; right: 0; top: 0; height: 240px; pointer-events: none; z-index: 0;
-    -webkit-mask-image: linear-gradient(to bottom, #000 35%, transparent); mask-image: linear-gradient(to bottom, #000 35%, transparent); }
-  .game-card.gc-card > .gc-tex { background-repeat: repeat; }
+    position: absolute; left: 0; right: 0; top: 0; height: var(--gc-band); pointer-events: none; z-index: 0; overflow: hidden;
+    border-top-left-radius: inherit; border-top-right-radius: inherit;
+    -webkit-mask-image: linear-gradient(to bottom, #000 72%, transparent); mask-image: linear-gradient(to bottom, #000 72%, transparent); }
+  .game-card.gc-card > .gc-bg { z-index: 0; transition: opacity .35s ease, background .35s ease; }
+  .game-card.gc-card > .gc-tex, .game-card.gc-card > .gc-fx { z-index: 1; }   /* over the image; the content (z 1, later) over them */
+  .game-card.gc-card > .gc-tex { color: var(--gc-tex, #8b5e34); transition: opacity .35s ease; }
+  .game-card.gc-card > .gc-tex svg { width: 100%; height: 100%; display: block; overflow: visible; }
   .game-card.gc-card > :not(.gc-bg):not(.gc-tex):not(.gc-fx) { position: relative; z-index: 1; }
+  .game-card.gc-card > .gc-head { z-index: 3; }                     /* its tooltips above the table */
   .game-card.gc-accented { border-left: 4px solid var(--gc-accent) !important; }
   .game-card.gc-compact { padding-top: .7rem !important; padding-bottom: .7rem !important; }
   .game-card.gc-compact table td, .game-card.gc-compact table th { padding-top: 2px !important; padding-bottom: 2px !important; }
   [data-gc-off] { display: none !important; }
-  .gc-tag { display: inline-flex; align-items: center; border-radius: 9999px; padding: 1px 8px; font-size: 10px; font-weight: 700; color: #fff; }
+
+  /* contrast: on a dark band the header text turns light; the indicators sit on a light pill (the game's icons read) */
+  .game-card.gc-imaged .gc-stats { background: rgba(255,253,248,.88); border-radius: 9999px; padding: 4px 12px; box-shadow: 0 2px 10px rgba(30,20,8,.18); color: var(--ik-ink);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
+  .game-card.gc-dark .gc-head h3, .game-card.gc-dark .gc-head > div:first-child p, .game-card.gc-dark .gc-head > div:first-child .text-muted,
+  .game-card.gc-dark .gc-head > div:last-child > .text-muted, .game-card.gc-dark .gc-head > div:last-child > i { color: #fbf4e6 !important; text-shadow: 0 1px 3px rgba(0,0,0,.65); }
+  .game-card.gc-imaged .gc-title { background: rgba(255,253,248,.84); border-radius: 12px; padding: 4px 12px 5px; box-shadow: 0 2px 10px rgba(30,20,8,.16);
+    -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); transition: background .3s ease; }
+  .game-card.gc-dark .gc-title { background: rgba(20,15,10,.55); box-shadow: 0 2px 12px rgba(0,0,0,.35); }
+  .game-card.gc-card.gc-imaged .gc-head [data-gc-ind="updated"] { background: rgba(255,253,248,.86); border-radius: 9999px; padding: 2px 8px;
+    color: var(--ik-ink) !important; text-shadow: none !important; box-shadow: 0 1px 6px rgba(30,20,8,.15); }
+  .game-card.gc-imaged .gc-head .gc-handle { color: inherit; }
+  .game-card.gc-dark .gc-head .gc-handle { color: #fbf4e6; }
+
+  .gc-tag { display: inline-flex; align-items: center; border-radius: 9999px; padding: 1px 8px; font-size: 10px; font-weight: 700; color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
   .gc-handle { cursor: grab; color: var(--ik-muted); padding: 4px 2px; touch-action: none; }
   .gc-handle:active { cursor: grabbing; }
   .game-card.gc-dragging { opacity: .45; }
   .gc-slot { border: 2px dashed var(--ik-line); border-radius: 12px; padding: .7rem; text-align: center; font-size: 12px; color: var(--ik-muted); margin: .5rem 0; }
-  @keyframes gc-glow { 0%,100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 calc(6px + 16px * var(--gc-int)) calc(1px * var(--gc-int) * 3) var(--gc-accent, #c9a227); } }
-  @keyframes gc-shine { from { transform: translateX(-60%); } to { transform: translateX(160%); } }
-  .game-card.gc-anim-glow { animation: gc-glow 3.2s ease-in-out infinite; }
-  .game-card.gc-anim-shimmer > .gc-fx { background: linear-gradient(100deg, transparent 40%, rgba(255,255,255,calc(.15 + .45 * var(--gc-int))) 50%, transparent 60%); animation: gc-shine 4.5s linear infinite; }
-  .game-card.gc-hover-only, .game-card.gc-hover-only > .gc-fx { animation-play-state: paused; }
-  .game-card.gc-hover-only:not(:hover).gc-anim-glow { animation: none; }
-  .game-card.gc-hover-only:hover, .game-card.gc-hover-only:hover > .gc-fx { animation-play-state: running; }
-  @media (prefers-reduced-motion: reduce) { .game-card.gc-card, .game-card.gc-card > .gc-fx { animation: none !important; } }
-  .gc-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(380px, 100vw); background: var(--ik-paper, #fffdf8); z-index: 60;
+
+  /* textures: vector drawings with movement */
+  @keyframes gc-silk { 0% { transform: translate3d(-50px, 0, 0); } 100% { transform: translate3d(50px, 4px, 0); } }
+  @keyframes gc-tide { from { transform: translate3d(0, 0, 0); } to { transform: translate3d(-1200px, 0, 0); } }
+  @keyframes gc-route { to { stroke-dashoffset: -32; } }
+  @keyframes gc-pulse { 0% { transform: scale(.6); opacity: .9; } 100% { transform: scale(2.6); opacity: 0; } }
+  @keyframes gc-rose { to { transform: rotate(360deg); } }
+  @keyframes gc-ink { 0% { stroke-dashoffset: 1; opacity: 0; } 8% { opacity: 1; } 45% { stroke-dashoffset: 0; opacity: 1; } 80% { stroke-dashoffset: 0; opacity: 1; } 100% { stroke-dashoffset: 0; opacity: 0; } }
+  .gc-tex .gc-silk { animation: gc-silk 12s ease-in-out infinite alternate; }
+  .gc-tex .gc-tide { animation: gc-tide 24s linear infinite; }
+  .gc-tex .gc-route { animation: gc-route 1.8s linear infinite; }
+  .gc-tex .gc-pulse { transform-box: fill-box; transform-origin: center; animation: gc-pulse 2.2s ease-out infinite; }
+  .gc-tex .gc-rose { transform-box: fill-box; transform-origin: center; animation: gc-rose 90s linear infinite; }
+  .gc-tex .gc-ink { stroke-dasharray: 1; stroke-dashoffset: 1; animation: gc-ink 8s ease-in-out infinite; }
+
+  /* animations */
+  @keyframes gc-glow { 0%,100% { box-shadow: 0 0 0 0 transparent; } 50% { box-shadow: 0 0 calc(6px + 18px * var(--gc-int)) calc(3px * var(--gc-int)) var(--gc-accent, #c9a227); } }
+  @keyframes gc-shine { from { transform: translateX(-70%); } to { transform: translateX(170%); } }
+  @keyframes gc-rise { from { background-position: 0 0, 0 0, 0 0; } to { background-position: 30px -220px, -20px -180px, 10px -260px; } }
+  @keyframes gc-flicker { 0%,100% { opacity: calc(.55 + .45 * var(--gc-int)); } 40% { opacity: calc(.35 + .3 * var(--gc-int)); } 70% { opacity: calc(.6 + .4 * var(--gc-int)); } }
+  @keyframes gc-twinkle { 0%,100% { opacity: .15; } 50% { opacity: calc(.4 + .6 * var(--gc-int)); } }
+  @keyframes gc-drift { from { background-position: 0 0, 0 0; } to { background-position: -600px 0, -400px 0; } }
+  @keyframes gc-caustic { from { background-position: 0 0, 0 0; } to { background-position: 360px 40px, -300px -30px; } }
+  .game-card.gc-anim-glow { animation: gc-glow 3.4s ease-in-out infinite; }
+  .game-card.gc-anim-shimmer > .gc-fx { background: linear-gradient(100deg, transparent 38%, rgba(255,255,255,calc(.18 + .5 * var(--gc-int))) 50%, transparent 62%); animation: gc-shine 4.8s ease-in-out infinite; }
+  .game-card.gc-anim-embers > .gc-fx { filter: drop-shadow(0 0 3px rgba(255,120,30,.9));
+    background-image: radial-gradient(3.2px 3.2px at 20px 200px, #ff9a2e, transparent), radial-gradient(2.4px 2.4px at 90px 120px, #ff5a1f, transparent), radial-gradient(3.8px 3.8px at 150px 240px, #ffc04d, transparent);
+    background-size: 170px 220px, 130px 180px, 210px 260px; animation: gc-rise 5.5s linear infinite, gc-flicker 1.3s ease-in-out infinite; }
+  .game-card.gc-dark.gc-anim-embers > .gc-fx, .game-card.gc-dark.gc-anim-sparkles > .gc-fx { mix-blend-mode: screen; }
+  .game-card.gc-anim-embers > .gc-fx::after { content: ""; position: absolute; inset: auto 0 0 0; height: 55%; background: linear-gradient(to top, rgba(255,110,30,calc(.08 + .22 * var(--gc-int))), transparent); animation: gc-flicker 2.1s ease-in-out infinite; }
+  .game-card.gc-anim-stars > .gc-fx { mix-blend-mode: screen; }
+  .game-card.gc-anim-sparkles > .gc-fx { filter: drop-shadow(0 0 2px rgba(255,210,90,.95)); }
+  .game-card.gc-anim-sparkles > .gc-fx::before, .game-card.gc-anim-sparkles > .gc-fx::after,
+  .game-card.gc-anim-stars > .gc-fx::before, .game-card.gc-anim-stars > .gc-fx::after { content: ""; position: absolute; inset: 0; animation: gc-twinkle 2.6s ease-in-out infinite; }
+  .game-card.gc-anim-sparkles > .gc-fx::before { background-image: radial-gradient(3px 3px at 30px 30px, #f2c14e, transparent), radial-gradient(2.2px 2.2px at 120px 70px, #ffe08a, transparent), radial-gradient(3.4px 3.4px at 210px 20px, #d9a22e, transparent); background-size: 260px 90px; }
+  .game-card.gc-anim-sparkles > .gc-fx::after { background-image: radial-gradient(2.6px 2.6px at 70px 50px, #ffe08a, transparent), radial-gradient(3px 3px at 180px 80px, #e0a93a, transparent); background-size: 230px 100px; animation-delay: 1.3s; }
+  .game-card.gc-anim-stars > .gc-fx::before { background-image: radial-gradient(1.2px 1.2px at 20px 20px, #fff, transparent), radial-gradient(1px 1px at 90px 60px, #fff, transparent), radial-gradient(1.6px 1.6px at 160px 30px, #dfe9ff, transparent); background-size: 200px 80px; animation-duration: 3.6s; }
+  .game-card.gc-anim-stars > .gc-fx::after { background-image: radial-gradient(1px 1px at 50px 45px, #fff, transparent), radial-gradient(1.4px 1.4px at 130px 15px, #cfe0ff, transparent); background-size: 170px 70px; animation-duration: 4.4s; animation-delay: 1.8s; }
+  .game-card.gc-anim-waves > .gc-fx { mix-blend-mode: soft-light;
+    background-image: repeating-radial-gradient(ellipse 140px 40px at 30% 50%, rgba(255,255,255,calc(.1 + .45 * var(--gc-int))) 0 8px, transparent 8px 26px),
+                      repeating-radial-gradient(ellipse 110px 30px at 70% 40%, rgba(255,255,255,calc(.08 + .35 * var(--gc-int))) 0 6px, transparent 6px 22px);
+    background-size: 360px 120px, 300px 100px; animation: gc-caustic 14s linear infinite; }
+  .game-card.gc-anim-mist > .gc-fx { background-image: radial-gradient(ellipse 260px 60px at 20% 70%, rgba(255,255,255,calc(.25 + .45 * var(--gc-int))), transparent 70%),
+                      radial-gradient(ellipse 320px 70px at 70% 40%, rgba(255,255,255,calc(.2 + .4 * var(--gc-int))), transparent 70%);
+    background-size: 600px 100%, 400px 100%; filter: blur(6px); animation: gc-drift 40s linear infinite; }
+
+  .game-card.gc-hover-only, .game-card.gc-hover-only > .gc-fx, .game-card.gc-hover-only > .gc-fx::before, .game-card.gc-hover-only > .gc-fx::after,
+  .game-card.gc-hover-only > .gc-tex * { animation-play-state: paused !important; }
+  .game-card.gc-hover-only:hover, .game-card.gc-hover-only:hover > .gc-fx, .game-card.gc-hover-only:hover > .gc-fx::before,
+  .game-card.gc-hover-only:hover > .gc-fx::after, .game-card.gc-hover-only:hover > .gc-tex * { animation-play-state: running !important; }
+  @media (prefers-reduced-motion: reduce) { .game-card.gc-card, .game-card.gc-card *, .game-card.gc-card > .gc-fx::before, .game-card.gc-card > .gc-fx::after { animation: none !important; } }
+
+  /* the panel */
+  .gc-panel { position: fixed; top: 0; right: 0; bottom: 0; width: min(390px, 100vw); background: var(--ik-paper, #fffdf8); z-index: 60;
               box-shadow: -12px 0 40px rgba(40,30,15,.18); display: flex; flex-direction: column; }
   .gc-panel h4 { font-size: .72rem; text-transform: uppercase; letter-spacing: .06em; font-weight: 700; color: var(--ik-muted); margin: 1rem 0 .4rem; }
   .gc-seg { display: grid; grid-auto-flow: column; grid-auto-columns: 1fr; gap: 2px; background: rgba(140,128,110,.12); border-radius: 9px; padding: 2px; }
   .gc-seg button { border-radius: 7px; padding: .3rem .4rem; font-size: 12px; color: var(--ik-ink); }
   .gc-seg button.on { background: var(--ik-sea); color: #fff; }
-  .gc-themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: .4rem; }
-  .gc-theme { border: 2px solid transparent; border-radius: 10px; height: 54px; position: relative; overflow: hidden; font-size: 11px; font-weight: 600; color: #3b2d1c; display: flex; align-items: flex-end; padding: 4px 6px; }
-  .gc-theme.on { border-color: var(--ik-sea); }
+  .gc-themes { display: grid; grid-template-columns: repeat(3, 1fr); gap: .45rem; }
+  .gc-theme { border: 2px solid var(--ik-line); border-radius: 10px; height: 62px; position: relative; overflow: hidden; font-size: 11px; font-weight: 700;
+              display: flex; align-items: flex-end; padding: 0; background-size: cover; background-position: center; }
+  .gc-theme span { width: 100%; padding: 2px 6px; text-align: left; color: #fff; background: linear-gradient(to top, rgba(0,0,0,.65), transparent); text-shadow: 0 1px 2px rgba(0,0,0,.6); }
+  .gc-theme.plain span { color: var(--ik-ink); background: none; text-shadow: none; }
+  .gc-theme.on { border-color: var(--ik-sea); box-shadow: 0 0 0 2px rgba(79,134,185,.25); }
   .gc-swatch { width: 26px; height: 26px; border-radius: 9999px; border: 2px solid #fff; box-shadow: 0 0 0 1px var(--ik-line); }
   .gc-swatch.on { box-shadow: 0 0 0 2px var(--ik-sea); }
   .gc-thumb { width: 72px; height: 42px; border-radius: 8px; background-size: cover; background-position: center; border: 2px solid transparent; position: relative; flex-shrink: 0; }
   .gc-thumb.on { border-color: var(--ik-sea); }
   .gc-thumb button { position: absolute; top: 1px; right: 1px; width: 18px; height: 18px; border-radius: 9999px; background: rgba(0,0,0,.55); color: #fff; font-size: 10px; line-height: 18px; }
+  .gc-tex-pick { height: 34px; border-radius: 8px; border: 2px solid var(--ik-line); font-size: 11px; color: var(--ik-ink); }
+  .gc-tex-pick.on { border-color: var(--ik-sea); background: rgba(79,134,185,.08); }
 </style>
 
 <div x-data="cardCustomizer()" @gc-open.window="openFor($event.detail.id)" @keydown.escape.window="close()">
@@ -104,20 +175,21 @@
             <h4>Tema</h4>
             <div class="gc-themes">
               <template x-for="(t, key) in ui.themes" :key="key">
-                <button type="button" class="gc-theme" :class="s.theme === key && 'on'" @click="pickTheme(key)"
-                        :style="t.background === 'gradient' ? `background:linear-gradient(120deg, ${t.color1}, ${t.color2})` : 'background:#fffdf8; border-color:' + (s.theme === key ? '' : 'var(--ik-line)')">
+                <button type="button" class="gc-theme" :class="[s.theme === key && !imageId && 'on', !t.image_url && 'plain']" @click="pickTheme(key)"
+                        :style="t.image_url ? `background-image:url('${t.image_url}')` : 'background:#fffdf8'">
                   <span x-text="t.label"></span>
                 </button>
               </template>
             </div>
             <h4>Fundo</h4>
             <div class="gc-seg">
-              <button type="button" :class="s.background === 'none' && 'on'" @click="s.background = 'none'; preview()">Nenhum</button>
               <button type="button" :class="s.background === 'image' && 'on'" @click="s.background = 'image'; preview()">Imagem</button>
               <button type="button" :class="s.background === 'gradient' && 'on'" @click="s.background = 'gradient'; preview()">Degradê</button>
               <button type="button" :class="s.background === 'color' && 'on'" @click="s.background = 'color'; preview()">Cor</button>
+              <button type="button" :class="s.background === 'none' && 'on'" @click="s.background = 'none'; preview()">Nenhum</button>
             </div>
             <div x-show="s.background === 'image'" class="mt-2">
+              <p class="text-[11px] text-muted mb-1">Minhas imagens <span x-show="!imageId">· usando a do tema</span></p>
               <div class="flex gap-2 overflow-x-auto pb-1">
                 <template x-for="img in ui.gallery" :key="img.id">
                   <div class="gc-thumb" :class="imageId === img.id && 'on'" :style="`background-image:url('${img.url}')`" @click="pickImage(img)">
@@ -136,16 +208,19 @@
               <label x-show="s.background === 'gradient'" class="flex items-center gap-1"><input type="color" x-model="s.color2" @input="preview()"> Fim</label>
             </div>
             <h4>Textura e rabiscos</h4>
-            <div class="gc-seg">
-              <button type="button" :class="s.texture === 'none' && 'on'" @click="s.texture = 'none'; preview()">Nenhuma</button>
-              <button type="button" :class="s.texture === 'lines' && 'on'" @click="s.texture = 'lines'; preview()">Linhas</button>
-              <button type="button" :class="s.texture === 'waves' && 'on'" @click="s.texture = 'waves'; preview()">Ondas</button>
-              <button type="button" :class="s.texture === 'map' && 'on'" @click="s.texture = 'map'; preview()">Mapa</button>
-              <button type="button" :class="s.texture === 'scratches' && 'on'" @click="s.texture = 'scratches'; preview()">Riscos</button>
+            <div class="grid grid-cols-5 gap-1">
+              <template x-for="tx in [['none','Nenhuma'],['lines','Linhas'],['waves','Ondas'],['map','Mapa'],['scribbles','Rabiscos']]" :key="tx[0]">
+                <button type="button" class="gc-tex-pick" :class="s.texture === tx[0] && 'on'" @click="s.texture = tx[0]; preview()" x-text="tx[1]"></button>
+              </template>
             </div>
             <h4>Animação</h4>
             <select class="form-input w-full" x-model="s.animation" @change="preview()">
               <option value="none">Nenhuma</option>
+              <option value="embers">Brasas (fogo)</option>
+              <option value="sparkles">Faíscas douradas</option>
+              <option value="stars">Estrelas</option>
+              <option value="waves">Luz na água</option>
+              <option value="mist">Névoa</option>
               <option value="glow">Brilho suave</option>
               <option value="shimmer">Reflexo</option>
             </select>
@@ -153,7 +228,7 @@
             <h4>Intensidade · <span x-text="s.intensity + '%'"></span></h4>
             <input type="range" min="0" max="100" step="5" class="w-full" x-model.number="s.intensity" @input="preview()">
             <h4>Opacidade da imagem · <span x-text="s.image_opacity + '%'"></span></h4>
-            <input type="range" min="0" max="100" step="5" class="w-full" x-model.number="s.image_opacity" @input="preview()">
+            <input type="range" min="10" max="100" step="5" class="w-full" x-model.number="s.image_opacity" @input="preview()">
           </div>
           <p x-show="error" class="mt-3 text-xs" style="color: #b5523b;" x-text="error"></p>
         </div>
