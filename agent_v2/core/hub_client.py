@@ -270,6 +270,13 @@ class HubClient:
             {"mode": "record_400", "reason": reason},
         )
 
+    def record_login_conflict(self, *, game_account_id: str, reason: str = "") -> dict:
+        """GitHub #3: the lobby answered 409 (account busy elsewhere): a short wait that grows (10, 20, 40, 60 min)."""
+        return self._post(
+            f"/api/agent/game-accounts/{game_account_id}/login-cooldown",
+            {"mode": "record_conflict", "reason": reason},
+        )
+
     def clear_login_cooldown(self, *, game_account_id: str) -> dict:
         return self._post(
             f"/api/agent/game-accounts/{game_account_id}/login-cooldown",

@@ -289,6 +289,15 @@ class GameSessionService:
             reason=str(cooldown.get("reason") or ""),
         )
 
+    def _record_login_conflict(self, *, game_account_id: str, exc: Exception, log=None) -> None:
+        try:
+            cooldown = self.hub.record_login_conflict(game_account_id=game_account_id, reason=str(exc))
+        except Exception:
+            cooldown = {}
+        until = str(cooldown.get("blocked_until") or "").strip()
+        if log:
+            log("warn", f"Login com conflito (409); próxima tentativa depois de {until or 'alguns minutos'}.")
+
     def _record_login_400(self, *, game_account_id: str, exc: Exception, log=None) -> None:
         try:
             cooldown = self.hub.record_login_400(game_account_id=game_account_id, reason=str(exc))
@@ -374,6 +383,11 @@ class GameSessionService:
                 last_exc = exc
                 if game_account_id and "loginlink falhou: status=400" in str(exc).lower():
                     self._record_login_400(game_account_id=game_account_id, exc=exc, log=log)
+                if game_account_id and "conflito no login: status=409" in str(exc).lower():
+                    # GitHub #3: the lobby account is busy elsewhere — wait (10, 20, 40 min, up to 1 h) instead of
+                    # retrying at every job run (39 tries in 2 h on 30/11 could get the account locked)
+                    self._record_login_conflict(game_account_id=game_account_id, exc=exc, log=log)
+                    raise exc from None
                 if game_account_id and self._is_vacation_block(exc):
                     self._record_login_vacation(game_account_id=game_account_id, log=log)
                     raise exc from None

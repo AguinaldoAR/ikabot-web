@@ -67,6 +67,37 @@ def _fp_eval_id() -> str:
 
 # ── LobbyAuthenticator ──────────────────────────────────────────────────────
 
+
+CONFLICT_HINT = "a conta do lobby pode estar aberta em outro aparelho ou navegador (com outra personagem): saia de lá"
+_CONFLICT_KEYS = ("type", "error", "code", "reason", "message", "detail")
+
+
+def conflict_detail(resp) -> str:
+    """GitHub #3: what the lobby says on a 409 — only short known fields of the answer (type, error, code, reason,
+    message, detail), never the whole body nor headers: no token, no e-mail, no long ids."""
+    import re as _re
+
+    try:
+        data = resp.json()
+    except Exception:
+        data = None
+    parts = []
+    if isinstance(data, dict):
+        for key in _CONFLICT_KEYS:
+            value = data.get(key)
+            if isinstance(value, (str, int)) and str(value).strip():
+                parts.append(f"{key}={str(value).strip()[:80]}")
+    text = ", ".join(parts)
+    text = _re.sub(r"[\w.+-]+@[\w-]+(\.[\w-]+)+", "[email]", text)
+    text = _re.sub(r"[A-Za-z0-9_\-]{24,}", "[id]", text)
+    return text[:200]
+
+
+def conflict_message(resp) -> str:
+    detail = conflict_detail(resp)
+    return f"Conflito no login: status=409{f' ({detail})' if detail else ''} — {CONFLICT_HINT}"
+
+
 class LobbyAuthenticator:
     """Handles all Gameforge lobby authentication.
 
@@ -565,7 +596,7 @@ class LobbyAuthenticator:
                 raise LoginError(
                     "Captcha necessário no lobby — tente novamente mais tarde"
                 )
-            raise LoginError("Conflito no login: status=409")
+            raise LoginError(conflict_message(resp))
 
         if "token" not in resp.text:
             raise LoginError(

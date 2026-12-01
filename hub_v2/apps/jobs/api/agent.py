@@ -221,7 +221,7 @@ class GameAccountLoginCooldownView(APIView):
     def post(self, request, game_account_id):
         mode = str(request.data.get("mode") or "").strip().lower()
         reason = str(request.data.get("reason") or "").strip()
-        if mode not in {"record_400", "record_proxy", "clear", "vacation"}:
+        if mode not in {"record_400", "record_proxy", "record_conflict", "clear", "vacation"}:
             return Response({"error": "invalid_mode"}, status=status.HTTP_400_BAD_REQUEST)
 
         if mode == "vacation":
@@ -265,6 +265,10 @@ class GameAccountLoginCooldownView(APIView):
             if mode == "record_proxy":
                 proxy_side = is_proxy_side_failure(reason)
                 ga.login_blocked_until = now + _proxy_block_duration(next_hours, proxy_side=proxy_side)
+            elif mode == "record_conflict":
+                # GitHub #3: the lobby account is open elsewhere — a short wait that grows: 10, 20, 40, 60 min
+                proxy_side = False
+                ga.login_blocked_until = now + timedelta(minutes=min(60, 10 * 2 ** (next_hours - 1)))
             else:
                 proxy_side = False
                 ga.login_blocked_until = now + timedelta(hours=next_hours)

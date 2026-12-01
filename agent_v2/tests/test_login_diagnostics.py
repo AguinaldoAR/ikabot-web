@@ -75,3 +75,34 @@ class LoginDiagnosticsTests(unittest.TestCase):
 
 if __name__ == '__main__':
     unittest.main()
+
+
+class LobbyConflictMessageTests(unittest.TestCase):
+    """GitHub #3: a 409 says what the lobby answered (short known fields only) and what to do."""
+
+    def _resp(self, data):
+        import types
+
+        def json_():
+            if isinstance(data, Exception):
+                raise data
+            return data
+        return types.SimpleNamespace(json=json_)
+
+    def test_known_fields_only_and_nothing_sensitive(self):
+        from game_client.auth.lobby import conflict_message
+
+        msg = conflict_message(self._resp({"type": "SESSION_CONFLICT", "message": "Already logged in as x@y.com",
+                                           "token": "abcdefghijklmnopqrstuvwxyz123456", "sessionId": "s" * 40}))
+        self.assertIn("type=SESSION_CONFLICT", msg)
+        self.assertIn("[email]", msg)
+        self.assertNotIn("x@y.com", msg)
+        self.assertNotIn("abcdefghijklmnopqrstuvwxyz", msg)
+        self.assertIn("aberta em outro aparelho", msg)
+        self.assertTrue(msg.startswith("Conflito no login: status=409"))
+
+    def test_a_body_that_is_not_json(self):
+        from game_client.auth.lobby import conflict_message
+
+        msg = conflict_message(self._resp(ValueError("not json")))
+        self.assertTrue(msg.startswith("Conflito no login: status=409 — "))
