@@ -342,7 +342,8 @@ class WorldPlayerDetailView(WorldIntelBaseView):
                                                                owner_name__iexact=first.owner_name)} if organization else {}
         ctx["mark_multi"] = marks.get(PlayerMark.KIND_MULTI)
         ctx["mark_pirate"] = marks.get(PlayerMark.KIND_PIRATE)
-        ctx["mark_ip_share"] = marks.get(PlayerMark.KIND_IP_SHARE)
+        from apps.diplomacy.sharing import player_partners
+        ctx["ip_sharing_partners"] = player_partners(organization, server_id, first.owner_name) if organization else []
         return ctx
 
 
@@ -615,7 +616,7 @@ class PlayerMarkToggleView(WorldIntelBaseView):
         kind = str(request.POST.get("kind") or "")
         owner_name = str(request.POST.get("owner_name") or "").strip()
         organization = getattr(request, "organization", None)
-        if dump is None or not dump.game_account or kind not in dict(PlayerMark.KIND_CHOICES) or not owner_name or organization is None:
+        if dump is None or not dump.game_account or kind not in dict(PlayerMark.KIND_CHOICES) or kind == PlayerMark.KIND_IP_SHARE or not owner_name or organization is None:
             raise Http404
         toggle(organization, dump.game_account.server_id, kind, owner_id=str(request.POST.get("owner_id") or ""),
                owner_name=owner_name, user=request.user.get_username(),

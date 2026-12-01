@@ -38,27 +38,55 @@ class DiplomacyInboxView(FilterSortListView):
 class IPSharingView(LoginRequiredMixin, View):
     def get(self, request):
         from django.shortcuts import render
-        from apps.access_control.policy import allowed
         from . import sharing
-        game_accounts = list(sharing.accounts())
-        return render(request, "diplomacy/ip_sharing.html", {
-            "sharing_accounts": game_accounts, "sharing_pairs": sharing.pairs(game_accounts),
-            "can_manage_sharing": allowed(request.user, "organization.diplomacy.manage", request.organization),
-        })
+        template = "diplomacy/partials/ip_sharing_panel.html" if request.GET.get("panel") else "diplomacy/ip_sharing.html"
+        return render(request, template, sharing.panel_context(request.user, request.organization))
 
     def post(self, request):
         from django.contrib import messages
-        from django.shortcuts import redirect
+        from django.shortcuts import redirect, render
         from django.core.exceptions import ValidationError
         from apps.accounts.models import GameAccount
         from . import sharing
+        kind, message, manual_sync_count = "info", "", None
         try:
-            job = sharing.queue(request.POST.get("game_account"), request.POST.get("mode"),
-                                request.POST.get("target"), request.user)
+            mode = request.POST.get("mode")
+            if mode == "sync":
+                count = sharing.request_sync(sharing.accounts(), request.user, force=request.POST.get("force") == "1")
+                if request.POST.get("manual") == "1":
+                    manual_sync_count = count
+                    message = "Atualizando os acordos em segundo plano." if count else ""
+            else:
+                sharing.queue(request.POST.get("game_account"), mode, request.POST.get("target") or None,
+                              request.user, peer_id=request.POST.get("peer_id"))
+                message = {"cancel":"Desfazendo o acordo. Aguarde a confirmação do jogo.",
+                           "decline":"Recusando o pedido. Aguarde a confirmação do jogo.",
+                           "accept":"Aceitando o pedido. Aguarde a confirmação do jogo.",
+                           "invite":"Enviando o pedido de partilha."}.get(mode, "Atualizando os acordos.")
         except (ValueError, ValidationError, GameAccount.DoesNotExist) as exc:
-            messages.error(request, str(exc) if isinstance(exc, ValueError) else "Conta não encontrada.")
-        else:
-            messages.success(request, "Operação adicionada à fila. O estado será confirmado pela leitura do jogo.")
+            kind, message = "warning", str(exc) if isinstance(exc, ValueError) else "Conta não encontrada."
+        context = sharing.panel_context(request.user, request.organization)
+        if manual_sync_count == 0:
+            waiting = {item["status"] for item in context["sharing_waiting"]}
+            if "upgrade" in waiting:
+                kind, message = "warning", "Há agentes que precisam ser atualizados para consultar os acordos. Veja os detalhes de sincronização."
+            elif "offline" in waiting:
+                kind, message = "warning", "Há agentes desconectados. Os dados anteriores foram preservados."
+            elif "cooldown" in waiting:
+                kind, message = "warning", "Há contas com login em espera. Os horários aparecem na sincronização."
+            elif context["sharing_busy"]:
+                message = "A consulta ao jogo já está em andamento."
+            elif waiting:
+                kind, message = "warning", "A consulta ainda não foi concluída. Veja os detalhes de sincronização."
+            else:
+                message = "A leitura do jogo já é recente."
+        if request.headers.get("HX-Request") == "true":
+            response = render(request, "diplomacy/partials/ip_sharing_panel.html", context)
+            if message:
+                response["HX-Trigger"] = json.dumps({"toast":{"type":kind, "message":message}})
+            return response
+        if message:
+            messages.add_message(request, messages.WARNING if kind == "warning" else messages.INFO, message)
         return redirect("diplomacy:ip-sharing")
 
 

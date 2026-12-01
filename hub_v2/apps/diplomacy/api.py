@@ -34,6 +34,7 @@ class _SharingSerializer(serializers.Serializer):
     peers = _PeerSerializer(many=True, max_length=1000)
     exit_ip = serializers.IPAddressField(allow_null=True)
     proxy_fingerprint = serializers.RegexField(r"^[a-f0-9]{64}$", required=False, allow_blank=True, default="")
+    observed_at = serializers.DateTimeField(required=False)
 
 
 class IPSharingSaveView(APIView):
@@ -41,6 +42,8 @@ class IPSharingSaveView(APIView):
     permission_classes = [IsAgent]
 
     def post(self, request):
+        from datetime import timedelta
+        from django.db import transaction
         from django.shortcuts import get_object_or_404
         from django.utils import timezone
         serializer = _SharingSerializer(data=request.data)
@@ -49,9 +52,19 @@ class IPSharingSaveView(APIView):
         # Token scope alone is organization-wide: also enforce the exact account's node.
         ga = get_object_or_404(GameAccount, pk=data.pop("game_account_id"),
                               account__node_id=request.agent_node_id)
-        IPSharingSnapshot.objects.update_or_create(game_account=ga, defaults={
-            **data, "checked_at": timezone.now(), "source_node_id": request.agent_node_id,
-        })
+        observed_at = data.pop("observed_at", timezone.now())
+        if observed_at > timezone.now() + timedelta(minutes=1):
+            return Response({"error":"O relógio do agente está adiantado. A leitura anterior foi preservada."}, status=400)
+        observed_at = min(observed_at, timezone.now())
+        with transaction.atomic():
+            # Serialize by account, including the first snapshot creation.
+            GameAccount.objects.select_for_update().get(pk=ga.pk)
+            current = IPSharingSnapshot.objects.filter(game_account=ga).first()
+            if current and str(current.source_node_id) == str(request.agent_node_id) and current.checked_at > observed_at:
+                return Response({"saved":False, "reason":"older_observation"})
+            IPSharingSnapshot.objects.update_or_create(game_account=ga, defaults={
+                **data, "checked_at": observed_at, "source_node_id": request.agent_node_id,
+            })
         return Response({"saved": True})
 
 

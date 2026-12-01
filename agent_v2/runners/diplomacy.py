@@ -23,15 +23,22 @@ _SEEN_MAX = 500
 
 
 def save_ip_sharing(hub, ga_id, client, result):
+    from datetime import datetime, timezone
+    from ipaddress import ip_address
     from urllib.parse import urlparse
     from hashlib import sha256
     from core.heartbeat import _fetch_external_ip
 
+    observed_at = datetime.now(timezone.utc).isoformat()
     proxy_url = str(getattr(client.session, "_proxy_url", "") or "")
     parsed = urlparse(proxy_url if "://" in proxy_url else "http://" + proxy_url) if proxy_url else None
     fingerprint = sha256(f"{(parsed.hostname or '').lower()}:{parsed.port or 0}".encode()).hexdigest() if parsed else ""
+    try:
+        exit_ip = str(ip_address(_fetch_external_ip(proxy_url)))
+    except (ValueError, TypeError):
+        exit_ip = None  # A failed network measurement must not discard the real agreement list.
     payload = {"game_account_id": str(ga_id), "peers": result["peers"], "proxy_fingerprint": fingerprint,
-               "exit_ip": _fetch_external_ip(proxy_url) or None}
+               "exit_ip": exit_ip, "observed_at": observed_at}
     return hub._post("/api/agent/diplomacy/ip-sharing/", payload)
 
 
@@ -50,7 +57,7 @@ class IPSharingRunner(BaseRunner):
         client = None
         try:
             client = self.get_or_login_game_client(jid, aid, ga_id, creds)
-            result = IPSharingAction(client).execute(inputs.get("mode", "read"), inputs.get("target_name", ""))
+            result = IPSharingAction(client).execute(inputs.get("mode", "read"), inputs.get("target_name", ""), inputs.get("target_player_id", ""))
             save_ip_sharing(self.hub, ga_id, client, result)
             self.log(jid, "info", f"Partilha verificada no jogo: {len(result['peers'])} parceiro(s).")
             return RunnerResult(success=True, data=result)

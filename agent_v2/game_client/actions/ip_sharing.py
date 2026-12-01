@@ -4,7 +4,7 @@ Read: view=optionsIPSharing&activeTab=tab_optionsIPSharing&ajax=1.
 Compose invitation: Diplomacy/friendInviteExistingPlayer, receiverName, msgType=110.
 Final form: Messages/send, receiverId, msgType=110, relType/relAction/relCity=0.
 Incoming row: sendIKMessage links 112 (accept), 113 (decline).
-Active row: sendIKMessage link 114 (cancel). Cancellation is not implemented here.
+Active row: sendIKMessage link 114 (cancel), compose form read on 2026-12-01.
 All writes require a fresh read; old messages are not proof of an active agreement.
 """
 from __future__ import annotations
@@ -71,19 +71,25 @@ class IPSharingAction(BaseAction):
     def read(self):
         return parse_sharing(self._call({"view": "optionsIPSharing", "activeTab": "tab_optionsIPSharing"}))
 
-    def execute(self, mode="read", target_name=""):
+    def execute(self, mode="read", target_name="", target_player_id=""):
         before = self.read()
         if mode == "read":
             return before
-        if mode not in {"invite", "accept"} or not target_name.strip():
+        if mode not in {"invite", "accept", "cancel", "decline"} or not target_name.strip():
             raise ActionError("Operação de partilha inválida.")
         peer = next((p for p in before["peers"] if p["name"].casefold() == target_name.strip().casefold()), None)
-        if peer and (mode == "invite" or peer["state"] == "active"):
+        if peer and (mode == "invite" or (mode == "accept" and peer["state"] == "active")):
             return {**before, "already_present": True}
-        if mode == "accept":
-            if not peer or peer["state"] != "incoming":
-                raise ActionError("Não há convite atual desse jogador para aceitar.")
-            data = {"view": "sendIKMessage", "receiverId": peer["player_id"], "msgType": "112"}
+        if peer and target_player_id and peer["player_id"] != str(target_player_id):
+            raise ActionError("A identificação do parceiro mudou; atualize os acordos antes de continuar.")
+        if mode in {"accept", "decline", "cancel"}:
+            if mode == "cancel" and not peer:
+                return {**before, "already_absent": True}
+            expected_state = "active" if mode == "cancel" else "incoming"
+            if not peer or peer["state"] != expected_state:
+                raise ActionError("O estado do parceiro mudou no jogo; nenhuma ação foi enviada.")
+            code = {"accept": "112", "decline": "113", "cancel": "114"}[mode]
+            data = {"view": "sendIKMessage", "receiverId": peer["player_id"], "msgType": code}
         else:
             data = {"action": "Diplomacy", "function": "friendInviteExistingPlayer",
                     "receiverName": target_name.strip(), "msgType": "110"}
@@ -93,7 +99,7 @@ class IPSharingAction(BaseAction):
                         and isinstance(entry[1], list) and len(entry[1]) > 1
                         and entry[1][0] == "sendIKMessage" and isinstance(entry[1][1], str))
         fields = dict(re.findall(r'name="([^"]+)"[^>]*value="([^"]*)"', body))
-        expected = "110" if mode == "invite" else "112"
+        expected = {"invite": "110", "accept": "112", "decline": "113", "cancel": "114"}[mode]
         if (fields.get("action") != "Messages" or fields.get("function") != "send"
                 or fields.get("msgType") != expected or not fields.get("receiverId", "").isdigit()
                 or (peer and fields["receiverId"] != peer["player_id"])):
@@ -115,6 +121,10 @@ class IPSharingAction(BaseAction):
         })
         after = self.read()
         confirmed = next((p for p in after["peers"] if p["player_id"] == fields["receiverId"]), None)
+        if mode in {"cancel", "decline"}:
+            if confirmed:
+                raise ActionError("O jogo ainda mostra o acordo ou pedido. A remoção não foi confirmada; consulte novamente antes de repetir.")
+            return {**after, "operation": mode}
         if not confirmed or (mode == "accept" and confirmed["state"] != "active"):
             raise ActionError("Envio realizado, mas o estado não foi confirmado. Atualize a lista antes de tentar novamente.")
         return after

@@ -1,6 +1,6 @@
 """N-265: sanitized structures captured from optionsIPSharing, 2026-12-01."""
 import unittest
-from unittest.mock import MagicMock
+from unittest.mock import MagicMock, patch
 
 from game_client.actions.ip_sharing import IPSharingAction, parse_sharing
 from game_client.exceptions import ActionError
@@ -82,6 +82,59 @@ class IPSharingTests(unittest.TestCase):
         with self.assertRaises(ActionError):
             self.action.execute("invite", "Partner")
         self.client._ajax.assert_not_called()
+
+    def test_cancel_requires_current_active_peer_and_confirms_removal(self):
+        self.replies(listing("active"), compose(114), listing())
+        result = self.action.execute("cancel", "Partner", "42")
+        self.assertEqual(result["peers"], [])
+        self.assertEqual(self.client._ajax.call_args.args[1]["msgType"], "114")
+        self.client._ajax.assert_called_once()
+
+    def test_cancel_never_sends_for_a_different_peer_or_a_pending_invitation(self):
+        for payload, identifier in ((listing("active"), "77"),(listing("incoming"), "42")):
+            self.replies(payload)
+            with self.assertRaises(ActionError):
+                self.action.execute("cancel","Partner",identifier)
+        self.client._ajax.assert_not_called()
+
+    def test_cancel_is_not_successful_until_the_game_removes_the_peer(self):
+        self.replies(listing("active"), compose(114), listing("active"))
+        with self.assertRaisesRegex(ActionError,"não foi confirmada"):
+            self.action.execute("cancel","Partner","42")
+        self.client._ajax.assert_called_once()
+
+    def test_decline_current_invitation_and_already_absent_cancel(self):
+        self.replies(listing("incoming"),compose(113),listing())
+        self.assertEqual(self.action.execute("decline","Partner","42")["peers"],[])
+        self.assertEqual(self.client._ajax.call_args.args[1]["msgType"],"113")
+        self.client._ajax.reset_mock()
+        self.replies(listing())
+        self.assertTrue(self.action.execute("cancel","Partner","42")["already_absent"])
+        self.client._ajax.assert_not_called()
+
+    @patch("core.heartbeat._fetch_external_ip", return_value="<html>proxy unavailable</html>")
+    def test_failed_ip_measurement_does_not_discard_game_evidence(self, lookup):
+        from runners.diplomacy import save_ip_sharing
+        from datetime import datetime
+        hub = MagicMock()
+        self.client.session._proxy_url = ""
+        save_ip_sharing(hub,"ga",self.client,{"peers":[]})
+        payload = hub._post.call_args.args[1]
+        self.assertIsNone(payload["exit_ip"])
+        self.assertEqual(payload["peers"],[])
+        self.assertIsNotNone(datetime.fromisoformat(payload["observed_at"]).tzinfo)
+
+    @patch("core.heartbeat._fetch_external_ip", return_value="192.0.2.20")
+    def test_report_uses_session_proxy_without_transmitting_its_credentials(self, lookup):
+        from runners.diplomacy import save_ip_sharing
+        hub = MagicMock()
+        self.client.session._proxy_url = "http://private-user:private-password@192.0.2.10:8080"
+        save_ip_sharing(hub,"ga",self.client,{"peers":[]})
+        payload = hub._post.call_args.args[1]
+        self.assertEqual(payload["exit_ip"],"192.0.2.20")
+        self.assertEqual(len(payload["proxy_fingerprint"]),64)
+        self.assertNotIn("private-user",str(payload))
+        self.assertNotIn("private-password",str(payload))
 
 
 if __name__ == "__main__":

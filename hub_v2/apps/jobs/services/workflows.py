@@ -400,7 +400,7 @@ def create_workflow_run(
     )
 
 
-_GROUPED_BY_GA_TYPE = frozenset({"donate", "donate_loop", "diplomacy"})
+_GROUPED_BY_GA_TYPE = frozenset({"donate", "donate_loop", "diplomacy", "ip_sharing"})
 
 # Types grouped by GA only when created without a parent job (manual creation via UI).
 # When spawned by another job, these inherit the parent's workflow instead.

@@ -18,7 +18,7 @@ class IPSharingTests(TestCase):
     def setUp(self):
         self.org = default_organization()
         self.token = scope.activate(self.org)
-        self.node = Node.objects.create(name="sharing", transport="https", agent_version="0.2.0")
+        self.node = Node.objects.create(name="sharing", transport="https", agent_version="0.3.0", agent_last_seen_at=timezone.now())
         self.key = self.node.new_agent_token
         self.account = Account.objects.create(node=self.node, label="Lobby", email="test@example.com")
         self.a = self.character("Alpha", 1)
@@ -47,18 +47,19 @@ class IPSharingTests(TestCase):
         }, content_type="application/json", HTTP_X_AGENT_TOKEN=self.key, HTTP_X_AGENT_NODE_ID=str(self.node.pk))
 
     def test_same_node_is_an_indication_and_never_proof_of_treaty_or_ip(self):
-        pair = sharing.pairs(self.load())[0]
-        self.assertEqual(pair["state"], "unknown")
-        self.assertIn("indício", pair["evidence"])
+        self.assertEqual(sharing.pairs(self.load()), [])
         self.assertEqual(sharing.effective_ip(self.a), "")
 
     def test_current_empty_lists_mean_missing_and_stale_lists_mean_unknown(self):
-        self.snapshot(self.a)
+        first = self.snapshot(self.a)
         old = self.snapshot(self.b)
-        self.assertEqual(sharing.pairs(self.load())[0]["state"], "missing")
+        self.assertEqual(sharing.pair_state(*self.load())[0], "missing")
         old.checked_at = timezone.now()-timedelta(days=2)
         old.save()
-        self.assertEqual(sharing.pairs(self.load())[0]["state"], "unknown")
+        self.assertEqual(sharing.pair_state(*self.load())[0], "missing")  # The fresh empty list is evidence.
+        first.checked_at = timezone.now()-timedelta(days=2)
+        first.save()
+        self.assertEqual(sharing.pair_state(*self.load())[0], "unknown")
 
     def test_conflicting_readings_do_not_claim_a_confirmed_pair(self):
         self.snapshot(self.a, [self.peer(self.b)])
@@ -72,7 +73,7 @@ class IPSharingTests(TestCase):
         cards = [{"game_account_id": str(self.a.pk)}]
         sharing.decorate_cards(cards)
         self.assertEqual(cards[0]["ip_sharing_names"], ["Beta", "External"])
-        self.assertTrue(cards[0]["ip_sharing_warning"])  # Gamma is a new, unchecked pair.
+        self.assertFalse(cards[0]["ip_sharing_warning"])  # A shared node alone is not a warning.
 
     def test_agent_can_replace_own_snapshot_with_empty_list_but_not_another_nodes(self):
         self.snapshot(self.a, [self.peer(self.b)], exit_ip="192.0.2.10")
@@ -120,7 +121,7 @@ class IPSharingTests(TestCase):
             sharing.queue(self.a.pk, "invite", self.b.pk)
         self.node.agent_version = "0.1.203"
         self.node.save()
-        with self.assertRaisesRegex(ValueError, "0.2.0"):
+        with self.assertRaisesRegex(ValueError, "atualizado"):
             sharing.queue(self.a.pk, "read")
 
     def test_viewer_can_read_but_cannot_queue_and_other_organization_is_private(self):
@@ -158,5 +159,113 @@ class IPSharingTests(TestCase):
         response = self.client.post("/diplomacy/ip-sharing/", {"game_account":str(self.a.pk),"mode":"read"},
                                    HTTP_HX_REQUEST="true", HTTP_HX_BOOSTED="true", follow=True)
         self.assertEqual(response.status_code, 200)
-        self.assertContains(response, 'data-toast="Atualize o agente para 0.2.0')
+        self.assertIn("atualizado", response["HX-Trigger"])
+        self.assertContains(response, "Algumas contas ainda não enviam seus acordos")
         self.assertFalse(Job.objects.filter(action_code=32).exists())
+
+    def test_newer_removal_beats_older_active_reading_and_clears_both_badges(self):
+        old = self.snapshot(self.a, [self.peer(self.b)])
+        old.checked_at = timezone.now()-timedelta(minutes=2)
+        old.save()
+        self.snapshot(self.b)
+        self.assertEqual(sharing.pairs(self.load())[0]["state"], "missing")
+        cards = [{"game_account_id":str(ga.pk)} for ga in (self.a,self.b)]
+        sharing.decorate_cards(cards)
+        self.assertTrue(all(not c["ip_sharing_names"] for c in cards))
+
+    def test_delayed_agent_report_does_not_restore_a_removed_agreement(self):
+        self.snapshot(self.a)
+        response = self.post_agent(self.a.pk, peers=[self.peer(self.b)], observed_at=(timezone.now()-timedelta(minutes=1)).isoformat())
+        self.assertEqual(response.json()["reason"], "older_observation")
+        self.assertEqual(IPSharingSnapshot.objects.get(game_account=self.a).peers, [])
+
+    def test_cancel_external_agreement_uses_the_observed_peer_and_blocks_legacy_agent(self):
+        self.snapshot(self.a, [{"name":"External", "player_id":"99", "state":"active"}])
+        self.node.agent_version = "0.2.1"
+        self.node.save()
+        with self.assertRaises(ValueError):
+            sharing.queue(self.a.pk,"cancel",peer_id="99")
+        self.node.agent_version = "0.3.0"
+        self.node.save()
+        with self.assertRaises(ValueError):
+            sharing.queue(self.a.pk,"cancel",peer_id="77")
+        job = sharing.queue(self.a.pk,"cancel",peer_id="99")
+        self.assertEqual(sharing.job_inputs(job), {"mode":"cancel","target_name":"External","target_player_id":"99"})
+
+    def test_background_sync_is_read_only_bounded_and_respects_offline_and_login_wait(self):
+        self.assertEqual(sharing.request_sync(self.load(), None), 2)
+        self.assertEqual(sharing.request_sync(self.load(), None), 0)
+        self.assertTrue(all(sharing.job_inputs(j)=={"mode":"read"} for j in Job.objects.filter(action_code=32)))
+        Job.objects.filter(action_code=32).update(status="finished", created_at=timezone.now()-timedelta(minutes=2))
+        self.a.login_blocked_until = timezone.now()+timedelta(minutes=10)
+        self.a.save()
+        self.snapshot(self.b)
+        self.assertEqual(sharing.request_sync(self.load(), None), 0)
+        self.node.agent_last_seen_at = timezone.now()-timedelta(hours=1)
+        self.node.save()
+        self.assertEqual(sharing.request_sync(self.load(), None, force=True), 0)
+
+    def test_uncertain_cancel_is_followed_by_a_read_not_by_another_cancel(self):
+        snapshot = self.snapshot(self.a, [self.peer(self.b)])
+        snapshot.checked_at = timezone.now()-timedelta(minutes=2, seconds=30)
+        snapshot.save()
+        self.snapshot(self.b, [self.peer(self.a)])
+        failed = Job.objects.create(account=self.account, game_account=self.a, node=self.node, action_code=32,
+                                   status="error", inputs_json='{"mode":"cancel","target_name":"Beta"}')
+        Job.objects.filter(pk=failed.pk).update(created_at=timezone.now()-timedelta(minutes=2))
+        self.assertEqual(sharing.request_sync(self.load(), None), 1)
+        self.assertEqual(sharing.job_inputs(Job.objects.order_by("-created_at").first()), {"mode":"read"})
+
+    def test_repeated_background_reads_share_one_workflow(self):
+        first = sharing.queue(self.a.pk, "read")
+        Job.objects.filter(pk=first.pk).update(status="finished")
+        second = sharing.queue(self.a.pk, "read")
+        self.assertEqual(first.workflow_id, second.workflow_id)
+        self.assertNotEqual(first.workflow_run_id, second.workflow_run_id)
+
+    def test_manual_refresh_of_legacy_agent_does_not_claim_data_is_current(self):
+        user = get_user_model().objects.create_user("refresh-owner",is_superuser=True)
+        self.client.force_login(user)
+        self.node.agent_version = "0.1.203"
+        self.node.save()
+        response = self.client.post("/diplomacy/ip-sharing/", {"mode":"sync","manual":"1","force":"1"},HTTP_HX_REQUEST="true")
+        self.assertIn("precisam ser atualizados", response["HX-Trigger"])
+        self.assertNotIn("em dia", response["HX-Trigger"])
+        self.assertTrue(response.context["sharing_metadata"]["limited"])
+        self.assertEqual(response.context["sharing_metadata"]["label"], "Aguardando sincronização")
+        self.assertFalse(Job.objects.filter(action_code=32).exists())
+
+    def test_cancel_one_partner_does_not_label_every_agreement_as_being_cancelled(self):
+        self.snapshot(self.a, [self.peer(self.b), {"name":"External","player_id":"99","state":"active"}])
+        self.snapshot(self.b, [self.peer(self.a)])
+        Job.objects.create(account=self.account, game_account=self.a, node=self.node, action_code=32,
+                           status="running", inputs_json='{"mode":"cancel","target_name":"Beta"}')
+        user = get_user_model().objects.create_user("operation-owner",is_superuser=True)
+        rows = sharing.panel_context(user,self.org)["sharing_rows"]
+        target = next(r for r in rows if r["b"].name=="Beta")
+        other = next(r for r in rows if r["b"].name=="External")
+        self.assertTrue(target["operation_current"])
+        self.assertTrue(other["busy"])
+        self.assertFalse(other["operation_current"])
+        self.assertEqual(other["state"], "active")
+
+    def test_disabled_owned_partner_is_not_mislabeled_as_an_external_player(self):
+        self.b.active = False
+        self.b.save()
+        self.snapshot(self.a,[self.peer(self.b)])
+        row = sharing.pairs(self.load())[0]
+        self.assertEqual(row["b"].name,"Beta")
+        self.assertTrue(row["b"].is_own)
+
+    def test_completed_action_refreshes_the_other_side_without_waiting_for_the_normal_interval(self):
+        a = self.snapshot(self.a,[self.peer(self.b)])
+        b = self.snapshot(self.b,[self.peer(self.a)])
+        IPSharingSnapshot.objects.filter(pk__in=[a.pk,b.pk]).update(checked_at=timezone.now()-timedelta(seconds=20))
+        action = Job.objects.create(account=self.account, game_account=self.a, node=self.node, action_code=32,
+            status="finished", inputs_json='{"mode":"accept","target_name":"Beta"}')
+        Job.objects.filter(pk=action.pk).update(finished_at=timezone.now()-timedelta(seconds=5))
+        Job.objects.create(account=self.account, game_account=self.b, node=self.node, action_code=32,
+            status="finished", inputs_json='{"mode":"read"}')
+        self.assertEqual(sharing.request_sync(self.load(),None),1)
+        self.assertEqual(Job.objects.filter(status="queued",action_code=32).get().game_account_id,self.b.pk)
+        self.assertEqual(sharing.request_sync(self.load(),None),0)

@@ -1,10 +1,13 @@
-"""N-265: observed game agreements and network indications are separate facts."""
+"""Current game evidence, bounded background reads and explicit treaty operations."""
+import json
 from collections import defaultdict
 from datetime import timedelta
 from itertools import combinations
+from types import SimpleNamespace
 from urllib.parse import urlparse
 
 from django.db import transaction
+from django.db.models import OuterRef, Subquery
 from django.utils import timezone
 
 from apps.accounts.models import GameAccount
@@ -13,14 +16,24 @@ from apps.jobs.services.eligibility import disabled_reason
 from apps.jobs.services.workflows import create_job_with_workflow
 from apps.manual_control.services import proxy_fingerprint
 
-FRESHNESS = timedelta(hours=24)
+FRESHNESS = timedelta(minutes=10)
+REFRESH_AFTER = timedelta(minutes=3)
 IP_FRESHNESS = timedelta(minutes=15)
+ACTIVE_JOBS = ("queued", "scheduled", "running")
+
+
+def version_at_least(node, minimum=(0, 2, 0)):
+    try:
+        value = tuple(int(n) for n in node.agent_version.split("."))
+    except (ValueError, AttributeError):
+        return False
+    return value >= minimum
 
 
 def accounts():
     return GameAccount.objects.filter(active=True, blocked=False, account__active=True,
-                                      account__node__active=True).select_related(
-        "account__node", "ip_sharing_snapshot").prefetch_related("account__proxy_reservations__proxy_profile")
+        account__node__active=True).select_related("account__node", "ip_sharing_snapshot").prefetch_related(
+        "account__proxy_reservations__proxy_profile").order_by("server_id", "name", "pk")
 
 
 def proxy_keys(ga):
@@ -39,14 +52,16 @@ def proxy_keys(ga):
 
 def observation(ga):
     snap = getattr(ga, "ip_sharing_snapshot", None)
-    if snap and snap.source_node_id == ga.account.node_id:
-        return snap
-    return None
+    return snap if snap and snap.source_node_id == ga.account.node_id else None
+
+
+def fresh(snap):
+    return bool(snap and snap.checked_at >= timezone.now() - FRESHNESS)
 
 
 def peer_of(ga, other):
     snap = observation(ga)
-    if not snap or snap.checked_at < timezone.now() - FRESHNESS:
+    if not fresh(snap):
         return None
     return next((p for p in snap.peers if p["name"].casefold() == other.name.casefold()), None)
 
@@ -61,102 +76,263 @@ def effective_ip(ga):
     return ""
 
 
+def latest_jobs(values):
+    identifiers = GameAccount.objects.filter(pk__in=[ga.pk for ga in values]).annotate(last_id=Subquery(
+        Job.objects.filter(game_account_id=OuterRef("pk"), action_code=32).order_by("-created_at", "-pk").values("pk")[:1]
+    )).values_list("last_id", flat=True)
+    return {str(j.game_account_id): j for j in Job.objects.filter(pk__in=identifiers)}
+
+
+def job_inputs(job):
+    try:
+        return json.loads(job.inputs_json)
+    except (ValueError, TypeError):
+        return {}
+
+
+def _proof(a, b):
+    evidence = []
+    for source, target in ((a, b), (b, a)):
+        if not isinstance(source, GameAccount):
+            continue
+        snap = observation(source)
+        if snap:
+            peer = next((p for p in snap.peers if p["name"].casefold() == target.name.casefold()), None)
+            evidence.append((snap.checked_at, source, target, peer, snap))
+    evidence.sort(key=lambda e: e[0], reverse=True)
+    return evidence
+
+
 def pair_state(a, b):
-    pa, pb = peer_of(a, b), peer_of(b, a)
-    sa, sb = observation(a), observation(b)
-    both_fresh = all(s and s.checked_at >= timezone.now() - FRESHNESS for s in (sa, sb))
-    if (pa and pa["state"] == "active") or (pb and pb["state"] == "active"):
-        if both_fresh and (not pa or not pb or pa["state"] != pb["state"]):
-            return "conflict", "Leituras divergentes; verificar novamente", None
-        return "active", "Acordo ativo no jogo", None
-    if pa and pa["state"] == "incoming":
-        return "incoming", f"Convite recebido por {a.name}", a
-    if pb and pb["state"] == "incoming":
-        return "incoming", f"Convite recebido por {b.name}", b
-    if pa or pb:
-        return "pending", "Pedido pendente no jogo", None
-    if both_fresh:
-        return "missing", "Sem acordo no jogo", None
-    return "unknown", "Ainda não verificado ou leitura antiga", None
+    proof = _proof(a, b)
+    if not proof or not fresh(proof[0][4]):
+        return "unknown", "Sem confirmação recente", None
+    _, source, target, peer, snap = proof[0]
+    state = peer["state"] if peer else "missing"
+    if len(proof) > 1 and fresh(proof[1][4]) and abs((proof[0][0]-proof[1][0]).total_seconds()) < 1:
+        previous = proof[1][3]["state"] if proof[1][3] else "missing"
+        if (state == "active") != (previous == "active"):
+            return "conflict", "Atualização em andamento", None
+    # Incoming and outgoing pending are the two sides of the same invitation.
+    if state in {"incoming", "pending"}:
+        incoming = next((p for p in proof if fresh(p[4]) and p[3] and p[3]["state"] == "incoming"), None)
+        if incoming:
+            return "incoming", "Pedido recebido", incoming[1]
+    return state, {"active":"Acordo ativo", "missing":"Sem acordo", "pending":"Aguardando aceite"}.get(state, "Pedido recebido"), None
 
 
 def pairs(game_accounts):
-    groups, by_name = defaultdict(list), {}
     values = list(game_accounts)
+    groups, names, found = defaultdict(list), {}, {}
+    owned = set(GameAccount.objects.filter(account__organization_id__in={g.account.organization_id for g in values},
+        server_id__in={g.server_id for g in values}).values_list("server_id", "name")) if values else set()
+    owned = {(server, name.casefold()) for server, name in owned}
     for ga in values:
-        by_name[(ga.server_id, ga.name.casefold())] = ga
-        groups[(ga.server_id, "node", str(ga.account.node_id))].append(ga)
+        names[(ga.server_id, ga.name.casefold())] = ga
         for key in proxy_keys(ga):
             groups[(ga.server_id, "proxy", key)].append(ga)
         ip = effective_ip(ga)
         if ip:
             groups[(ga.server_id, "ip", ip)].append(ga)
-    found = {}
     for (_, kind, _), members in groups.items():
         for a, b in combinations(members, 2):
-            key = tuple(sorted((str(a.pk), str(b.pk))))
-            entry = found.setdefault(key, {"a": a, "b": b, "signals": set()})
-            entry["signals"].add(kind)
-    # Existing agreements must remain visible even after a node or proxy change.
+            key = (a.server_id, *sorted((str(a.pk), str(b.pk))))
+            found.setdefault(key, {"a":a, "b":b, "signals":set()})["signals"].add(kind)
     for a in values:
         snap = observation(a)
         for peer in snap.peers if snap else []:
-            b = by_name.get((a.server_id, peer["name"].casefold()))
-            if b and b.pk != a.pk:
-                key = tuple(sorted((str(a.pk), str(b.pk))))
-                found.setdefault(key, {"a": a, "b": b, "signals": set()})
-    for row in found.values():
-        row["state"], row["label"], row["acceptor"] = pair_state(row["a"], row["b"])
-        signals = row["signals"]
-        row["evidence"] = ("Mesmo IP de saída medido nos últimos 15 min" if "ip" in signals
-                           else "Proxy em comum configurado (indício)" if "proxy" in signals
-                           else "Mesmo agente (indício; o IP pode ser diferente)" if "node" in signals
-                           else "Parceiros observados no jogo")
-        row["other"] = row["b"] if row["acceptor"] == row["a"] else row["a"]
-    return sorted(found.values(), key=lambda r: (r["a"].server_id, r["a"].name.casefold(), r["b"].name.casefold()))
+            b = names.get((a.server_id, peer["name"].casefold()))
+            if b and b.pk == a.pk:
+                continue
+            if b:
+                key = (a.server_id, *sorted((str(a.pk), str(b.pk))))
+            else:
+                b = SimpleNamespace(name=peer["name"], pk=None, server_id=a.server_id, player_id=peer["player_id"],
+                                    is_own=(a.server_id, peer["name"].casefold()) in owned)
+                key = (a.server_id, str(a.pk), "external:" + peer["player_id"])
+            found.setdefault(key, {"a":a, "b":b, "signals":set()})
+    for key, row in found.items():
+        a, b = row["a"], row["b"]
+        row["key"] = ":".join(key)
+        row["server_id"] = a.server_id
+        row["state"], row["label"], row["acceptor"] = pair_state(a, b)
+        proof = _proof(a, b)
+        row["checked_at"] = proof[0][0] if proof else None
+        row["source"] = row["acceptor"] or (proof[0][1] if proof else a)
+        row["other"] = b if row["source"].pk == a.pk else a
+        peer = next((p for p in proof if p[1].pk == row["source"].pk), None)
+        row["peer_id"] = peer[3]["player_id"] if peer and peer[3] else ""
+        row["last_state"] = (proof[0][3]["state"] if proof[0][3] else "missing") if proof else ""
+        row["last_label"] = {"active":"acordo ativo", "missing":"sem acordo", "incoming":"pedido recebido", "pending":"pedido enviado"}.get(row["last_state"], "")
+        row["network_confirmed"] = "ip" in row["signals"]
+        row["evidence"] = ("IP de saída em comum confirmado" if "ip" in row["signals"]
+            else "Proxy em comum configurado (indício)" if "proxy" in row["signals"]
+            else "Mesmo agente (indício)" if "node" in row["signals"] else "Acordo consultado no jogo")
+        row["known"] = any(p[3] for p in proof)
+        row["suggestion"] = not row["known"] and not row["network_confirmed"]
+        row["category"] = ("active" if row["state"]=="active" else "pending" if row["state"] in {"incoming","pending"}
+            else "attention" if row["network_confirmed"] and row["state"]=="missing" else "unknown")
+        row["can_cancel"] = version_at_least(row["source"].account.node, (0, 3, 0))
+    return sorted(found.values(), key=lambda r:(r["server_id"], r["a"].name.casefold(), r["b"].name.casefold()))
 
 
-def queue(ga_id, mode, target_id=None, user=None):
-    if mode not in {"read", "invite", "accept"}:
+def queue(ga_id, mode, target_id=None, user=None, peer_id=None):
+    if mode not in {"read", "invite", "accept", "cancel", "decline"}:
         raise ValueError("Operação inválida.")
     with transaction.atomic():
-        # Lock in stable order even for simultaneous clicks on opposite sides of a pair.
-        locked = list(GameAccount.objects.select_for_update().filter(pk__in=[p for p in (ga_id, target_id) if p]).order_by("pk"))
-        ga = GameAccount.objects.select_for_update().select_related("account__node").get(pk=ga_id)
+        list(GameAccount.objects.select_for_update().filter(pk__in=[p for p in (ga_id, target_id) if p]).order_by("pk"))
+        ga = GameAccount.objects.select_for_update().select_related("account__node", "ip_sharing_snapshot").get(pk=ga_id)
         reason = disabled_reason(ga.account, ga)
         if reason:
             raise ValueError(reason.capitalize() + ".")
-        if tuple(int(n) for n in (ga.account.node.agent_version or "0").split(".")[:3] if n.isdigit()) < (0, 2, 0):
-            raise ValueError("Atualize o agente para 0.2.0 antes de verificar a partilha.")
-        if Job.objects.filter(game_account=ga, action_code=32, status__in=["queued", "scheduled", "running"]).exists():
-            raise ValueError("Já existe uma operação de partilha na fila desta conta.")
-        inputs = {"mode": mode}
+        minimum = (0, 3, 0) if mode in {"cancel","decline"} else (0, 2, 0)
+        if not version_at_least(ga.account.node, minimum):
+            raise ValueError("O agente desta conta precisa ser atualizado para esta ação.")
+        if ga.login_blocked_until and ga.login_blocked_until > timezone.now():
+            raise ValueError("O login desta conta está em espera. Nenhuma nova tentativa foi feita.")
+        if Job.objects.filter(game_account=ga, action_code=32, status__in=ACTIVE_JOBS).exists():
+            raise ValueError("Esta conta já está sendo atualizada.")
+        inputs = {"mode":mode}
         if mode != "read":
-            other = GameAccount.objects.get(pk=target_id, server_id=ga.server_id)
-            if other.pk == ga.pk or other.account.organization_id != ga.account.organization_id:
-                raise ValueError("Escolha outro jogador da mesma organização e servidor.")
-            if disabled_reason(other.account, other):
-                raise ValueError("O outro jogador ou seu agente está desativado.")
-            if Job.objects.filter(game_account=other, action_code=32, status__in=["queued", "scheduled", "running"]).exists():
-                raise ValueError("Há uma operação em andamento na outra conta. Aguarde a verificação.")
-            state, _, acceptor = pair_state(ga, other)
-            if (mode == "invite" and state != "missing") or (mode == "accept" and acceptor != ga):
-                raise ValueError("O estado mudou. Verifique as duas contas antes de continuar.")
-            inputs["target_name"] = other.name
-        return create_job_with_workflow(account=ga.account, game_account=ga, node=ga.account.node,
-                                        action_code=32, inputs=inputs, status="queued", created_by=user)
+            snap = observation(ga)
+            if not fresh(snap):
+                raise ValueError("Estamos atualizando os acordos desta conta. Aguarde a confirmação do jogo.")
+            other = None
+            if target_id:
+                other = GameAccount.objects.get(pk=target_id, server_id=ga.server_id)
+                if other.pk==ga.pk or other.account.organization_id != ga.account.organization_id:
+                    raise ValueError("Escolha outro jogador da mesma organização e servidor.")
+                if Job.objects.filter(game_account=other, action_code=32, status__in=ACTIVE_JOBS).exists():
+                    raise ValueError("A outra conta já tem uma operação em andamento.")
+            peer = next((p for p in snap.peers if p["player_id"]==str(peer_id)), None) if peer_id else None
+            if mode == "invite":
+                if not other or disabled_reason(other.account, other):
+                    raise ValueError("Escolha uma conta ativa da mesma organização.")
+                state, _, _ = pair_state(ga, other)
+                if state != "missing":
+                    raise ValueError("O estado mudou. Aguarde a próxima consulta ao jogo.")
+                inputs["target_name"] = other.name
+            else:
+                if not peer and other:
+                    peer = next((p for p in snap.peers if p["name"].casefold()==other.name.casefold()), None)
+                expected = "active" if mode=="cancel" else "incoming"
+                if not peer or peer["state"] != expected:
+                    raise ValueError("Este acordo ou pedido não aparece mais nesse estado no jogo.")
+                inputs.update(target_name=peer["name"], target_player_id=peer["player_id"])
+        return create_job_with_workflow(account=ga.account, game_account=ga, node=ga.account.node, action_code=32,
+            inputs=inputs, status="queued", created_by=user)
+
+
+def request_sync(values, user, force=False):
+    values = list(values)
+    jobs, count = latest_jobs(values), 0
+    now = timezone.now()
+    reconcile = {str(ga.pk) for row in pairs(values) if row["state"] == "conflict"
+                 for ga in (row["a"], row["b"]) if ga.pk}
+    changed_targets = {(ga.server_id, job_inputs(jobs[str(ga.pk)]).get("target_name", "").casefold()): jobs[str(ga.pk)].finished_at
+                       for ga in values if str(ga.pk) in jobs and jobs[str(ga.pk)].status == "finished"
+                       and job_inputs(jobs[str(ga.pk)]).get("mode", "read") != "read"}
+    for ga in values:
+        node, snap, job = ga.account.node, observation(ga), jobs.get(str(ga.pk))
+        if not version_at_least(node) or not node.agent_last_seen_at or node.agent_last_seen_at < now-timedelta(minutes=3):
+            continue
+        if ga.login_blocked_until and ga.login_blocked_until > now:
+            continue
+        if job and job.status in ACTIVE_JOBS:
+            continue
+        changed_at = changed_targets.get((ga.server_id, ga.name.casefold()))
+        uncertain_write = bool(job and job.status=="error" and job_inputs(job).get("mode", "read")!="read"
+                               and (not snap or snap.checked_at < job.created_at))
+        needs_confirmation = uncertain_write or str(ga.pk) in reconcile or bool(changed_at and (not snap or snap.checked_at < changed_at))
+        if job and job.created_at > now-timedelta(seconds=60) and not needs_confirmation:
+            continue
+        if not needs_confirmation and snap and snap.checked_at > now-(timedelta(seconds=30) if force else REFRESH_AFTER):
+            continue
+        try:
+            queue(ga.pk, "read", user=user)
+        except ValueError:
+            continue
+        count += 1
+    return count
+
+
+def panel_context(user, organization):
+    from apps.access_control.policy import allowed
+    values = list(accounts())
+    jobs = latest_jobs(values)
+    rows, suggestions, waiting = [], [], []
+    busy = False
+    for row in pairs(values):
+        related = [jobs.get(str(ga.pk)) for ga in (row["a"], row["b"]) if ga.pk]
+        def affects_pair(job):
+            inputs = job_inputs(job)
+            return inputs.get("mode", "read") == "read" or inputs.get("target_name", "").casefold() in {row["a"].name.casefold(), row["b"].name.casefold()}
+        active = [j for j in related if j and j.status in ACTIVE_JOBS]
+        operation = max(active, key=lambda j:(affects_pair(j), job_inputs(j).get("mode", "read") != "read", j.created_at), default=None)
+        row["busy"] = bool(operation)
+        row["operation_current"] = bool(operation and affects_pair(operation))
+        row["failed"] = any(j and affects_pair(j) and j.status == "error" and (not row["checked_at"] or j.created_at > row["checked_at"]) for j in related)
+        row["busy_label"] = {"cancel":"Desfazendo acordo", "decline":"Recusando pedido", "invite":"Enviando pedido",
+            "accept":"Aceitando pedido"}.get(job_inputs(operation).get("mode") if operation else "", "Atualizando")
+        if operation and operation.status in {"queued", "scheduled"}:
+            row["busy_label"] = {"cancel":"Cancelamento na fila", "decline":"Recusa na fila", "invite":"Pedido na fila",
+                                 "accept":"Aceite na fila"}.get(job_inputs(operation).get("mode"), "Consulta na fila")
+        if row["busy"]:
+            busy = True
+        (suggestions if row["suggestion"] else rows).append(row)
+    for ga in values:
+        snap, job = observation(ga), jobs.get(str(ga.pk))
+        reason, status = "", ""
+        if not version_at_least(ga.account.node):
+            reason, status = "Atualize o agente para consultar os acordos.", "upgrade"
+        elif not ga.account.node.agent_last_seen_at or ga.account.node.agent_last_seen_at < timezone.now()-timedelta(minutes=3):
+            reason, status = "O agente está desconectado.", "offline"
+        elif ga.login_blocked_until and ga.login_blocked_until > timezone.now():
+            reason, status = "Login temporariamente em espera.", "cooldown"
+        elif job and job.status in ACTIVE_JOBS:
+            reason, status, busy = ("Consultando o jogo em segundo plano." if job.status=="running" else "Consulta na fila do agente."), "loading", True
+        elif job and job.status=="error" and (not snap or snap.checked_at < job.created_at):
+            reason, status = "A última operação não foi concluída. A leitura anterior foi preservada.", "error"
+        elif not fresh(snap):
+            reason, status = ("A última consulta não foi concluída." if job and job.status=="error" else "Aguardando uma consulta ao jogo."), "error" if job and job.status=="error" else "waiting"
+        if status:
+            waiting.append({"account":ga, "status":status, "reason":reason, "checked_at":snap.checked_at if snap else None})
+    counts = {key:sum(r["category"]==key for r in rows) for key in ("active","pending","attention")}
+    limited = any(item["status"] != "loading" for item in waiting)
+    sync_label = ("Sincronização parcial" if any(fresh(observation(ga)) for ga in values) else "Aguardando sincronização") if limited else "Atualização automática"
+    metadata = {"busy":busy, "limited":limited, "label":sync_label, "counts":counts, "total":len(rows), "operations":[
+        {"id":str(j.pk), "status":j.status, "mode":job_inputs(j).get("mode","read")}
+        for j in jobs.values() if j.created_at > timezone.now()-timedelta(minutes=30)
+    ]}
+    return {"sharing_accounts":values, "sharing_rows":rows, "sharing_suggestions":suggestions, "sharing_waiting":waiting,
+        "sharing_counts":counts, "sharing_busy":busy, "can_manage_sharing":allowed(user,"organization.diplomacy.manage",organization),
+        "sharing_old_agents":any(w["status"]=="upgrade" for w in waiting), "sharing_metadata":metadata}
 
 
 def decorate_cards(cards):
-    values = list(accounts())
-    by_id = {str(ga.pk): ga for ga in values}
-    warnings = set()
-    for pair in pairs(values):
-        if pair["state"] != "active":
-            warnings.update((str(pair["a"].pk), str(pair["b"].pk)))
+    rows = pairs(list(accounts()))
+    active, attention = defaultdict(set), set()
+    for row in rows:
+        if row["state"]=="active":
+            for ga, peer in ((row["a"],row["b"]),(row["b"],row["a"])):
+                if ga.pk:
+                    active[str(ga.pk)].add(peer.name)
+        elif row["state"]=="missing" and row["network_confirmed"]:
+            attention.update(str(ga.pk) for ga in (row["a"],row["b"]) if ga.pk)
     for card in cards:
-        ga = by_id.get(str(card.get("game_account_id")))
-        snap = observation(ga) if ga else None
-        card["ip_sharing_names"] = [p["name"] for p in snap.peers if p["state"] == "active"] if snap and snap.checked_at >= timezone.now()-FRESHNESS else []
-        card["ip_sharing_warning"] = str(card.get("game_account_id")) in warnings
+        identifier = str(card.get("game_account_id"))
+        card["ip_sharing_names"] = sorted(active[identifier])
+        card["ip_sharing_warning"] = identifier in attention
     return cards
+
+
+def player_partners(organization, server_id, name):
+    names = set()
+    for row in pairs(accounts().filter(account__organization=organization, server_id=server_id)):
+        if row["state"] != "active":
+            continue
+        if row["a"].name.casefold()==name.casefold():
+            names.add(row["b"].name)
+        elif row["b"].name.casefold()==name.casefold():
+            names.add(row["a"].name)
+    return sorted(names)

@@ -1,0 +1,37 @@
+{% load hub_tags humanize %}
+<article class="ip-share-row {% if suggestion %}ip-share-suggestion{% endif %}" {% if not suggestion %}data-share-row data-category="{{ row.category }}" data-search="{{ row.a.name }} {{ row.b.name }} {{ row.server_id }}" x-show="matches($el.dataset)"{% endif %}>
+  <div class="ip-share-pair">
+    <div class="ip-share-portraits" aria-hidden="true"><span>{{ row.a.name|first|upper }}</span><span>{{ row.b.name|first|upper }}</span></div>
+    <div class="ip-share-players">
+      <div class="ik-pv"><strong>{{ row.a.name }}</strong><i class="bi bi-link-45deg" aria-hidden="true"></i><strong>{{ row.b.name }}</strong></div>
+      <span class="ip-share-world">{{ row.server_id|world }}</span>{% if not row.b.pk %}<span class="ip-share-external">{% if row.b.is_own %}Conta da organização{% else %}Jogador externo{% endif %}</span>{% endif %}
+    </div>
+  </div>
+  <div class="ip-share-state">
+    {% if row.busy and row.operation_current %}<span class="ip-share-status is-updating"><i aria-hidden="true" class="bi bi-arrow-repeat ip-share-spin"></i>{{ row.busy_label }}…</span>
+    {% else %}<span class="ip-share-status {% if row.state == 'active' %}is-active{% elif row.state == 'incoming' %}is-incoming{% elif row.state == 'missing' and row.network_confirmed %}is-attention{% endif %}"><span class="ip-share-status-dot"></span>{{ row.label }}</span>{% endif %}
+    <span class="ip-share-state-detail">{% if row.state == 'active' %}Confirmado na lista do jogo{% elif row.state == 'incoming' %}Recebido por <span class="ik-pv">{{ row.acceptor.name }}</span>{% elif row.state == 'pending' %}Enviado por <span class="ik-pv">{{ row.source.name }}</span>{% elif row.state == 'unknown' and row.last_state %}Último estado: {{ row.last_label }}{% else %}{{ row.evidence }}{% endif %}{% if row.checked_at %}<time class="ip-share-mobile-time" title="{{ row.checked_at|date:'d/m/Y H:i:s' }}"> · {{ row.checked_at|naturaltime }}</time>{% endif %}</span>
+    {% if row.failed %}<span class="ip-share-action-error">A última ação não foi concluída. O estado anterior foi preservado.</span>{% endif %}
+    {% if row.busy and not row.operation_current %}<span class="ip-share-state-detail">Outra operação nesta conta está em andamento.</span>{% endif %}
+  </div>
+  <div class="ip-share-updated">{% if row.checked_at %}<i class="bi bi-check2"></i><time title="Leitura do jogo em {{ row.checked_at|date:'d/m/Y H:i:s' }}">{{ row.checked_at|naturaltime }}</time>{% else %}<span>Aguardando leitura</span>{% endif %}</div>
+  <div class="ip-share-actions">
+  {% if can_manage_sharing and not row.busy %}
+    {% if row.state == 'incoming' %}
+      <button type="button" class="ip-share-action-primary" data-mode="accept" data-source="{{ row.source.pk }}" data-target="{{ row.other.pk|default:'' }}" data-peer="{{ row.peer_id }}" data-players="{{ row.a.name }} e {{ row.b.name }}" @click="chooseAction($el)">Aceitar</button>
+    {% elif row.state == 'missing' and row.other.pk %}
+      <button type="button" class="ip-share-action-outline" data-mode="invite" data-source="{{ row.source.pk }}" data-target="{{ row.other.pk }}" data-players="{{ row.a.name }} e {{ row.b.name }}" @click="chooseAction($el)">Propor acordo</button>
+    {% endif %}
+    {% if row.state == 'active' or row.state == 'incoming' %}
+      <div class="ip-share-menu" x-data="{open:false}" :data-ip-menu-open="open" @click.outside="open=false" @keydown.escape.stop="open=false">
+        <button type="button" class="ip-share-more" @click="open=!open" :aria-expanded="open" aria-label="Ações do acordo entre {{ row.a.name }} e {{ row.b.name }}"><i class="bi bi-three-dots"></i></button>
+        <div class="ip-share-dropdown" x-show="open" x-cloak x-transition.opacity.duration.100ms>
+          {% if row.can_cancel %}
+          <button type="button" class="is-danger" data-mode="{% if row.state == 'active' %}cancel{% else %}decline{% endif %}" data-source="{{ row.source.pk }}" data-target="{{ row.other.pk|default:'' }}" data-peer="{{ row.peer_id }}" data-players="{{ row.a.name }} e {{ row.b.name }}" @click="open=false;chooseAction($el)"><i aria-hidden="true" class="bi {% if row.state == 'active' %}bi-link-45deg{% else %}bi-x-circle{% endif %}"></i>{% if row.state == 'active' %}Desfazer acordo{% else %}Recusar pedido{% endif %}</button>
+          {% else %}<span class="ip-share-menu-help">Atualize o agente para {% if row.state == 'active' %}desfazer este acordo{% else %}recusar este pedido{% endif %}.</span>{% endif %}
+        </div>
+      </div>
+    {% endif %}
+  {% endif %}
+  </div>
+</article>

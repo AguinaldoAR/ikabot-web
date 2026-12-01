@@ -61,6 +61,7 @@ with override_settings(SITE_URL='http://mobile.test',UMAMI_URL='',UMAMI_WEBSITE_
      patch('apps.jobs.signals.dispatch_job'), \
      patch('requests.sessions.Session.request',side_effect=requests.ConnectionError('isolated mobile fixtures')), \
      patch('urllib.request.urlopen',side_effect=URLError('isolated mobile fixtures')):
+    result['ip_sharing_panel']=client.get('/diplomacy/ip-sharing/?panel=1',HTTP_HX_REQUEST='true').content.decode()
     for path in paths:
         response=client.get(path,follow=True)
         result['status'][path]=response.status_code

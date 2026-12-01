@@ -38,6 +38,8 @@ async function setup(width, preference=null, noStorage=false) {
       return route.fulfill({body:fs.readFileSync(file),contentType:file.endsWith('.css')?'text/css':file.endsWith('.js')?'text/javascript':'application/octet-stream'});
     }
     if(url.pathname==='/api/schema/')return route.fulfill({contentType:'application/json',body:JSON.stringify(fixtures.schema)});
+    if(url.pathname==='/diplomacy/ip-sharing/'&&(request.method()==='POST'||url.searchParams.has('panel')))
+      return route.fulfill({contentType:'text/html',body:fixtures.ip_sharing_panel});
     if(url.pathname==='/jobs/new/')return route.fulfill({contentType:'text/html',body:fixtures.job_forms[state.form].html});
     if(request.method()==='POST' && url.pathname.startsWith('/settings/incidentes/')){
       return route.fulfill({status:url.pathname.endsWith('/novo/')?400:409,contentType:'text/html',body:url.pathname.endsWith('/novo/')?fixtures.status_invalid:fixtures.status_stale});
