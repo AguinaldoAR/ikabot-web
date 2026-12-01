@@ -73,7 +73,7 @@ window.ipSharingPanel = function () {
       this._writing = method === 'POST' && values?.mode !== 'sync';
       const url = this._root.dataset.url + (method === 'GET' ? '?panel=1' : '');
       try {
-        await htmx.ajax(method, url, {target:this._results, swap:'innerHTML', values:values || {}});
+        await htmx.ajax(method, url, {source:this._root, target:this._results, swap:'innerHTML', values:values || {}});
         if (!this._destroyed) { this.connectionError = false; this.readMetadata(); }
       } catch {
         if (!this._destroyed) this.connectionError = true;

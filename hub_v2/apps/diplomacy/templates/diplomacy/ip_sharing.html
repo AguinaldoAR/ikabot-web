@@ -4,7 +4,7 @@
 {% block content %}
 <link rel="stylesheet" href="{% static 'css/ip-sharing.css' %}">
 <script src="{% static 'js/ip-sharing.js' %}"></script>
-<section class="ip-share" x-data="ipSharingPanel()" data-url="{% url 'diplomacy:ip-sharing' %}" data-manage="{% if can_manage_sharing %}1{% else %}0{% endif %}">
+<section class="ip-share" x-data="ipSharingPanel()" hx-push-url="false" data-url="{% url 'diplomacy:ip-sharing' %}" data-manage="{% if can_manage_sharing %}1{% else %}0{% endif %}">
   <div class="ip-share-heading">
     <div>
       <nav class="ip-share-breadcrumb"><a href="{% url 'diplomacy:inbox' %}">Diplomacia</a><i class="bi bi-chevron-right"></i><span>Acordos</span></nav>

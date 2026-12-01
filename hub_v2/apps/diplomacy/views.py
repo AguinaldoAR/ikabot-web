@@ -39,7 +39,8 @@ class IPSharingView(LoginRequiredMixin, View):
     def get(self, request):
         from django.shortcuts import render
         from . import sharing
-        template = "diplomacy/partials/ip_sharing_panel.html" if request.GET.get("panel") else "diplomacy/ip_sharing.html"
+        panel = request.GET.get("panel") and request.headers.get("HX-Request") == "true"
+        template = "diplomacy/partials/ip_sharing_panel.html" if panel else "diplomacy/ip_sharing.html"
         return render(request, template, sharing.panel_context(request.user, request.organization))
 
     def post(self, request):

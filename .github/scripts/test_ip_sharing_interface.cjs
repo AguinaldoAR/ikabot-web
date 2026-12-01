@@ -113,6 +113,9 @@ test(`undo needs confirmation and reflects the actual completed state after ${na
     await row.waitFor({state:'detached'});
     await page.getByText('Acordo desfeito no jogo.',{exact:true}).waitFor();
     assert.equal(new URL(page.url()).pathname,'/diplomacy/ip-sharing/');
+    assert.equal(new URL(page.url()).search,'');
+    await page.reload();
+    await page.getByRole('heading',{name:'Partilha de IP',exact:true}).waitFor();
     assert.deepEqual(state.errors,[]);
   }finally{await browser.close();}
 });

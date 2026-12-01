@@ -145,6 +145,11 @@ class IPSharingTests(TestCase):
         partial = self.client.get("/diplomacy/ip-sharing/", HTTP_HX_REQUEST="true", HTTP_HX_BOOSTED="true")
         self.assertContains(partial, "Alpha")
         self.assertNotContains(partial, "<!DOCTYPE html>")
+        reloaded = self.client.get("/diplomacy/ip-sharing/?panel=1")
+        self.assertContains(reloaded, "<!DOCTYPE html>")
+        panel = self.client.get("/diplomacy/ip-sharing/?panel=1", HTTP_HX_REQUEST="true")
+        self.assertNotContains(panel, "<!DOCTYPE html>")
+        self.assertNotContains(panel, 'class="ip-share-heading"')
         self.assertNotContains(response, '>Verificar</button>')
         with patch("apps.diplomacy.sharing.queue") as queue:
             response = self.client.post("/diplomacy/ip-sharing/", {"game_account":str(self.a.pk),"mode":"read"})
