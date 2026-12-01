@@ -16,6 +16,7 @@ from django.core.management import call_command
 from django.test import Client, RequestFactory, override_settings
 from django.utils import timezone
 from apps.accounts.models import Account, GameAccount, Node
+from apps.diplomacy.models import IPSharingSnapshot
 from apps.game.models import AccountSnapshot
 from apps.jobs.models import Job
 from apps.notes.models import Note
@@ -33,6 +34,8 @@ Organization.objects.create(name='Outra organização de demonstração',slug='m
 node=Node.objects.create(organization=org,name='Servidor de demonstração com um nome comprido',agent_last_seen_at=timezone.now())
 account=Account.objects.create(organization=org,node=node,label='Lobby de demonstração com nome comprido',email='conta-de-exemplo@example.com',password_enc='')
 ga=GameAccount.objects.create(account=account,lobby_account_id=123,server_id='s78-br',server_language='br',server_number=78,name='Jogador de demonstração com nome comprido')
+IPSharingSnapshot.objects.create(game_account=ga, source_node_id=node.pk, checked_at=timezone.now(),
+    peers=[{'name':'Parceiro de partilha com nome comprido para verificar a quebra no celular','player_id':'456','state':'active'}])
 AccountSnapshot.objects.create(account=account,game_account=ga,base_snapshot={'gold':1234567,'income':1234,'research_points':98765},
     cities=[{'id':'42','name':'Cidade de demonstração com um nome bastante comprido','wood':123456,'wine':65432,'marble':34567,'crystal':23456,'sulfur':87654,
              'x':33,'y':44,'island_id':'501','population':2400,'max_population':3000,'tradegood':1,'current_resources':{'resource':123456,'1':65432},'buildings':[]}],
@@ -50,7 +53,7 @@ nav=nav_context(request)['NAV_SECTIONS']
 paths=list(dict.fromkeys(item['url'] for section in nav for item in section['items']))
 paths += ['/accounts/create/','/accounts/nodes/create/','/profiles/presets/new/','/proxy/create/','/notes/nova/','/suporte/novo/',
           '/settings/incidentes/novo/',f'/situacao/{incident.pk}/',f'/settings/incidentes/{incident.pk}/',f'/settings/incidentes/{draft.pk}/',f'/settings/incidentes/{draft.pk}/editar/',
-          '/intel/islands/','/intel/map/','/intel/targets/','/intel/dumps/',
+          '/diplomacy/ip-sharing/','/intel/islands/','/intel/map/','/intel/targets/','/intel/dumps/',
           '/conta/','/conta/?tab=security','/conta/?tab=preferences',f'/accounts/{account.pk}/',f'/accounts/nodes/{node.pk}/',
           f'/profiles/presets/{preset.pk}/',f'/jobs/{job.pk}/',f'/notes/{note.pk}/']
 result={'pages':{},'partials':{},'status':{},'navigation':paths,'job_forms':{},'schema':None}
