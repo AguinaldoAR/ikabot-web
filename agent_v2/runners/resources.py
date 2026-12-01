@@ -13,6 +13,7 @@ from __future__ import annotations
 
 import logging
 import random
+import re
 import time
 from collections import defaultdict
 from datetime import datetime, timezone
@@ -1956,6 +1957,14 @@ class CollectResourcesRunner(BaseRunner):
             )
 
 
+class ProductionViewError(ValueError):
+    """The resource view cannot be interpreted; repeating worker allocations will not fix its shape."""
+
+
+class LuxuryResearchRequired(ProductionViewError):
+    """The game explicitly says luxury harvesting requires research."""
+
+
 @register_runner(23)
 class ModifyProductionRunner(BaseRunner):
     """Adjust sawmill and luxury worker allocation for one or more cities."""
@@ -2029,6 +2038,8 @@ class ModifyProductionRunner(BaseRunner):
                     break
                 except Exception as exc:
                     last_exc = exc
+                    if isinstance(exc, ProductionViewError):
+                        break
                     if attempt == 1:
                         self.log(
                             jid, "warn",
@@ -2038,7 +2049,8 @@ class ModifyProductionRunner(BaseRunner):
                         time.sleep(10 + random.uniform(0, 3))
 
             if last_exc is not None:
-                self.log(jid, "error", f"Alterar producao falhou em {city_id} apos retry: {last_exc}")
+                detail = "sem repetir a tentativa" if isinstance(last_exc, ProductionViewError) else "apos retry"
+                self.log(jid, "error", f"Alterar producao falhou em {city_id} {detail}: {last_exc}")
                 failed.append({"city_id": city_id, "error": str(last_exc)})
 
         if ga_id:
@@ -2129,13 +2141,29 @@ class ModifyProductionRunner(BaseRunner):
             )
 
         # --- Bem de luxo (tradegood) ---
-        tradegood_slider = self._open_view(
-            client,
-            city_id=city_id,
-            island_id=island_id,
-            resource_type="tradegood",
-            page_type=tradegood_type,
-        )
+        try:
+            tradegood_slider = self._open_view(
+                client,
+                city_id=city_id,
+                island_id=island_id,
+                resource_type="tradegood",
+                page_type=tradegood_type,
+            )
+        except LuxuryResearchRequired:
+            # N-278: real game response (Menel, 2026-12-01): changeView contains
+            # "Se pesquisar Riqueza..." and updateTemplateData is a string.
+            # The sawmill has already been verified: do not repeat it or send tw.
+            self.log(jid, "warn", f"{context['city_name']}: serraria ajustada; bem de luxo ignorado porque a pesquisa Riqueza ainda não foi concluída.")
+            return {
+                "city_id": city_id, "city_name": context["city_name"],
+                "resource_percent": resource_percent,
+                "resource_requested_workers": requested_resource_workers,
+                "resource_workers": resource_applied_workers,
+                "resource_applied_percent": self._workers_to_percent(resource_applied_workers, resource_slider["max_workers"]),
+                "resource_partial": resource_partial,
+                "luxury_status": "research_required", "luxury_skipped": True,
+                "luxury_percent": None, "luxury_workers": None,
+            }
         luxury_percent = self._resolve_target_percent(
             self.luxury_raw_for(tradegood_type, luxury_raw, luxury_by_type),
             tradegood_slider["current_workers"],
@@ -2333,7 +2361,25 @@ class ModifyProductionRunner(BaseRunner):
         )
         payload = resp.json()
         self._update_action_request_from_payload(client, payload)
-        template_data = payload[2][1]
+        template_data = None
+        html = []
+        for item in payload if isinstance(payload, list) else []:
+            if not isinstance(item, list) or len(item) < 2:
+                continue
+            if item[0] == "updateTemplateData" and isinstance(item[1], dict):
+                data = item[1].get("js_ResourceSlider")
+                if isinstance(data, dict) and isinstance(data.get("slider"), dict):
+                    template_data = item[1]
+                    break
+            if item[0] == "changeView" and isinstance(item[1], list):
+                html.extend(part for part in item[1] if isinstance(part, str))
+        if template_data is None:
+            text = re.sub(r"<[^>]*>", " ", " ".join(html))
+            # Only explicit research notices mean 'locked'. Missing/changed data
+            # or a login redirect must not silently become a successful skip.
+            if resource_type == "tradegood" and re.search(r"\bSe\s+pesquisar\b.*?\bRiqueza\b", text, re.I | re.S):
+                raise LuxuryResearchRequired("Bem de luxo indisponível: pesquisa Riqueza pendente.")
+            raise ProductionViewError(f"Não foi possível ler o controle de trabalhadores de {resource_type}; resposta do jogo sem slider válido.")
         slider = template_data["js_ResourceSlider"]["slider"]
         callback = slider.get("callback_data") or {}
         header_data = {}
