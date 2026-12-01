@@ -56,6 +56,7 @@ SCOPES: dict[str, tuple[str, str, bool]] = {
     "worldintel.WorldDumpPlayer": ("dump__account", "account", False),
     # by game account (sub-account)
     "diplomacy.DiplomacyMessage": ("game_account", "game_account", False),
+    "game.DashboardCardPref": ("game_account", "game_account", False),   # N-274: a user's card of an account
     "espionage.SpyReport": ("game_account", "game_account", False),
     "espionage.RaidAlertSent": ("game_account", "game_account", False),
     "combat.CombatReport": ("game_account", "game_account", False),
@@ -95,6 +96,7 @@ GLOBAL_MODELS = {
     "service_status.Incident", "service_status.Update",
     # Personal account data is authorized by user identity, never by organization or staff status.
     "users.UserProfile", "users.UserSession", "users.EmailChallenge",
+    "game.CardImage",                  # N-274: a user's own card images, always filtered by that user
     # IAM spans platform and organization scopes; all entry points explicitly authorize and filter.
     "access_control.Role", "access_control.AccessMode", "access_control.Grant", "access_control.AccessEvent",
     "combat.SimulatorCalibration", "telegram.TelegramBotConfig", "telegram.TelegramIncomingCommand", "captcha.CaptchaConfig",

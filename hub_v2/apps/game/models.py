@@ -138,6 +138,8 @@ class DashboardCardPref(UUIDTimestampModel):
     tag, accent, indicators, tab, density, collapsed) and its style (theme, background, texture, animation). Each user
     arranges their own panel."""
 
+    objects = OrgScopedManager()   # by its game account's organization
+
     user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="dashboard_card_prefs")
     game_account = models.ForeignKey("accounts.GameAccount", on_delete=models.CASCADE, related_name="dashboard_card_prefs")
     position = models.PositiveIntegerField(null=True, blank=True)
