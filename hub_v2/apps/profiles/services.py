@@ -98,6 +98,19 @@ def execute_preset(preset: Preset, created_by=None) -> tuple[int, list[str]]:
 
     jobs_created = 0
     errors: list[str] = []
+    from apps.jobs.services.eligibility import disabled_reason
+
+    enabled_accounts = []
+    for pga in preset_accounts:
+        ga = pga.game_account
+        reason = disabled_reason(ga.account, ga)
+        if reason:
+            errors.append(f"{ga.name or ga.server_id}: ignorado no preset ({reason}).")
+        else:
+            enabled_accounts.append(pga)
+    preset_accounts = enabled_accounts
+    if not preset_accounts:
+        return 0, errors
     preset_ga_ids = {str(pga.game_account_id) for pga in preset_accounts}
 
     for pa in preset_actions:

@@ -132,6 +132,11 @@ jobs:
       - name: Test manual control gateway
         run: python hub_v2/manage.py test apps.manual_control --settings=config.settings.test --noinput
 
+      - name: Test disabled accounts in presets and job delivery
+        run: |
+          python hub_v2/manage.py test apps.profiles.tests_disabled apps.jobs.tests_n106_transport --settings=config.settings.test --noinput
+          TEST_MARIADB=1 python hub_v2/manage.py test apps.profiles.tests_disabled --settings=config.settings.test --noinput
+
       - name: Test agent update confirmation
         shell: bash
         run: |

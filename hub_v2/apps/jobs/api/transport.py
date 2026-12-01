@@ -62,6 +62,7 @@ class JobClaimView(APIView):
 
     def post(self, request):
         from apps.manual_control.models import HeldJob
+        from apps.jobs.services.eligibility import enabled_jobs
 
         node = _node(request)
         if node is None:
@@ -90,6 +91,7 @@ class JobClaimView(APIView):
                 due = (
                     Job._base_manager.select_for_update(skip_locked=True)
                     .filter(node=node, status__in=("queued", "scheduled"))
+                    .filter(enabled_jobs())
                     .filter(Q(scheduled_for__isnull=True) | Q(scheduled_for__lte=now))
                     .filter(Q(lease_expires_at__isnull=True) | Q(lease_expires_at__lt=now))
                     .exclude(pk__in=HeldJob._base_manager.values("job_id"))      # waiting for a manual session to end

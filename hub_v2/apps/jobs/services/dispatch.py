@@ -73,6 +73,10 @@ def build_payload(job: Job) -> dict:
 
 def dispatch_job(job: Job, eta: datetime | None = None) -> None:
     from apps.accounts.models import Node
+    from .eligibility import enabled_jobs
+
+    if not Job._base_manager.filter(pk=job.pk).filter(enabled_jobs()).exists():
+        return
 
     node = Node._base_manager.select_related("organization").filter(pk=job.node_id).first()
     from core.auth.agent_policy import operation_state

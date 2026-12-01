@@ -111,7 +111,7 @@ class JobStatusView(APIView):
         data = serializer.validated_data
 
         try:
-            job = Job.objects.get(pk=job_id)
+            job = Job.objects.select_related("account__node", "game_account", "node").get(pk=job_id)
         except Job.DoesNotExist:
             return Response(
                 {"error": "Job not found."},
@@ -123,6 +123,16 @@ class JobStatusView(APIView):
                 {"error": f"Job is already in terminal status '{job.status}'."},
                 status=status.HTTP_409_CONFLICT,
             )
+
+        if data["status"] == "running" and job.status in ("queued", "scheduled"):
+            from apps.jobs.services.eligibility import disabled_reason
+
+            reason = disabled_reason(job.account, job.game_account, job.node)
+            if reason:
+                return Response(
+                    {"error": f"Execução impedida: {reason}.", "reason": "account_disabled"},
+                    status=status.HTTP_409_CONFLICT,
+                )
 
         # N-72: a job does not start while its account is not in automation (manual
         # control, or being handed over). It stays as it is; the hub hands it back to
