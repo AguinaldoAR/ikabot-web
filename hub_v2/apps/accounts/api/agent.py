@@ -162,6 +162,11 @@ class AgentHeartbeatView(APIView):
         # now. Any other heartbeat only starts a run when the last one is old.
         if updated:
             try:
+                from apps.diplomacy.sharing import sync_from_heartbeat
+                sync_from_heartbeat(Node.objects.get(pk=node_id))
+            except Exception:
+                logger.warning("Could not schedule due IP sharing reviews", exc_info=True)
+            try:
                 from apps.proxy.maintenance import trigger_if_stale, trigger_proxy_maintenance
                 from apps.proxy.models import ProxyProfile
 

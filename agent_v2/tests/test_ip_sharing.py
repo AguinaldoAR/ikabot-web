@@ -25,6 +25,19 @@ def compose(code=110, name="Partner", receiver="42"):
 
 
 class IPSharingTests(unittest.TestCase):
+    def test_inbox_check_does_not_read_ip_sharing_as_a_side_effect(self):
+        from runners.diplomacy import DiplomacyCheckRunner
+        runner = DiplomacyCheckRunner(MagicMock(),MagicMock())
+        client = MagicMock()
+        client.get_diplomacy_inbox.return_value = {"messages":[]}
+        with patch.object(runner,"resolve_credentials",return_value={"token":"test"}), \
+             patch.object(runner,"get_or_login_game_client",return_value=client), \
+             patch.object(runner,"save_game_client"), patch.object(runner,"log"), \
+             patch("game_client.actions.ip_sharing.IPSharingAction.read") as sharing_read:
+            result = runner.execute({"job_id":"job","account_id":"account","game_account_id":"ga","inputs":{"city_id":"1"}})
+        self.assertTrue(result.success)
+        sharing_read.assert_not_called()
+
     def setUp(self):
         self.client = MagicMock()
         self.client._action_request = "old"

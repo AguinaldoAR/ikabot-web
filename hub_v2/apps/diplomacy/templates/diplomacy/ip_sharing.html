@@ -9,7 +9,7 @@
     <div>
       <nav class="ip-share-breadcrumb"><a href="{% url 'diplomacy:inbox' %}">Diplomacia</a><i class="bi bi-chevron-right"></i><span>Acordos</span></nav>
       <h1>Partilha de IP</h1>
-      <p>Acordos entre jogadores, confirmados no jogo.</p>
+      <p>Acordos entre jogadores, com a última confirmação do jogo.</p>
     </div>
     <div class="ip-share-live">
       <span class="ip-share-live-dot" :class="{'is-busy':syncing, 'is-limited':limited, 'is-error':connectionError}"></span>
@@ -29,6 +29,6 @@
   <div id="ip-sharing-results" x-ref="results">
     {% include "diplomacy/partials/ip_sharing_panel.html" %}
   </div>
-  <p class="ip-share-footnote"><i class="bi bi-info-circle"></i> O horário indica a última leitura do jogo. Conexões em comum são apenas indícios; os acordos são confirmados separadamente.</p>
+  <p class="ip-share-footnote"><i class="bi bi-info-circle"></i> Revisão a cada 6 meses ou quando entra uma conta ou lobby novo no mesmo mundo. O horário indica a última leitura do jogo. Firmar e desfazer acordos sempre exige confirmação do jogo.</p>
 </section>
 {% endblock %}

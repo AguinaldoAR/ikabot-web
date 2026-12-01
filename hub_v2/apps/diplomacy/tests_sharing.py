@@ -70,10 +70,10 @@ class IPSharingTests(TestCase):
         first = self.snapshot(self.a)
         old = self.snapshot(self.b)
         self.assertEqual(sharing.pair_state(*self.load())[0], "missing")
-        old.checked_at = timezone.now()-timedelta(days=2)
+        old.checked_at = timezone.now()-timedelta(days=200)
         old.save()
         self.assertEqual(sharing.pair_state(*self.load())[0], "missing")  # The fresh empty list is evidence.
-        first.checked_at = timezone.now()-timedelta(days=2)
+        first.checked_at = timezone.now()-timedelta(days=200)
         first.save()
         self.assertEqual(sharing.pair_state(*self.load())[0], "unknown")
 
@@ -225,6 +225,46 @@ class IPSharingTests(TestCase):
         self.node.agent_last_seen_at = timezone.now()-timedelta(hours=1)
         self.node.save()
         self.assertEqual(sharing.request_sync(self.load(), None, force=True), 0)
+
+    def test_semester_review_preserves_confirmed_agreements_without_repeated_game_reads(self):
+        checked = timezone.now()-timedelta(days=150)
+        GameAccount.objects.update(created_at=checked-timedelta(days=1))
+        for ga, other in ((self.a,self.b),(self.b,self.a)):
+            snap = self.snapshot(ga,[self.peer(other)])
+            IPSharingSnapshot.objects.filter(pk=snap.pk).update(checked_at=checked)
+        self.assertEqual(sharing.request_sync(self.load(),None),0)
+        self.assertEqual(sharing.pairs(self.load())[0]["state"],"active")
+        IPSharingSnapshot.objects.update(checked_at=timezone.now()-timedelta(days=190))
+        self.assertEqual(sharing.request_sync(self.load(),None),2)
+        self.assertEqual(sharing.request_sync(self.load(),None),0)
+
+    def test_new_character_or_lobby_anticipates_review_only_in_its_world(self):
+        self.snapshot(self.a)
+        self.snapshot(self.b)
+        other_world = self.character("OtherWorld",3)
+        GameAccount.objects.filter(pk=other_world.pk).update(server_id="s79-br")
+        self.assertEqual(sharing.request_sync(sharing.accounts().filter(server_id="s78-br"),None),0)
+        new_lobby = Account.objects.create(node=self.node,label="New",email="new@example.com")
+        self.character("NewCharacter",4,new_lobby)
+        # A heartbeat is a new scoped request, after discovery has committed.
+        scope.deactivate(self.token)
+        self.token = scope.activate(self.org)
+        self.assertEqual(sharing.sync_from_heartbeat(self.node),4)
+        self.assertEqual(sharing.sync_from_heartbeat(self.node),0)
+
+    def test_six_calendar_months_handles_month_ends(self):
+        from datetime import datetime, timezone as dt_timezone
+        checked = datetime(2026,8,31,12,tzinfo=dt_timezone.utc)
+        self.assertEqual(sharing.next_review(checked),datetime(2027,2,28,12,tzinfo=dt_timezone.utc))
+
+    def test_failed_review_is_not_retried_on_every_visit_or_heartbeat(self):
+        self.snapshot(self.b)
+        job = sharing.queue(self.a.pk,"read")
+        Job.objects.filter(pk=job.pk).update(status="error",created_at=timezone.now()-timedelta(minutes=2))
+        # The new-character trigger precedes this attempt.
+        GameAccount.objects.update(created_at=timezone.now()-timedelta(hours=1))
+        self.assertEqual(sharing.request_sync(self.load(),None),0)
+        self.assertEqual(sharing.request_sync(self.load(),None,force=True),1)
 
     def test_uncertain_cancel_is_followed_by_a_read_not_by_another_cancel(self):
         snapshot = self.snapshot(self.a, [self.peer(self.b)])

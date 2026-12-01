@@ -1,5 +1,6 @@
 """Current game evidence, bounded background reads and explicit treaty operations."""
 import json
+import calendar
 from collections import defaultdict
 from datetime import timedelta
 from itertools import combinations
@@ -7,7 +8,7 @@ from types import SimpleNamespace
 from urllib.parse import urlparse
 
 from django.db import transaction
-from django.db.models import OuterRef, Subquery
+from django.db.models import Max, OuterRef, Subquery
 from django.utils import timezone
 
 from apps.accounts.models import GameAccount
@@ -16,8 +17,6 @@ from apps.jobs.services.eligibility import disabled_reason
 from apps.jobs.services.workflows import create_job_with_workflow
 from apps.manual_control.services import proxy_fingerprint
 
-FRESHNESS = timedelta(minutes=10)
-REFRESH_AFTER = timedelta(minutes=3)
 IP_FRESHNESS = timedelta(minutes=15)
 ACTIVE_JOBS = ("queued", "scheduled", "running")
 
@@ -55,8 +54,16 @@ def observation(ga):
     return snap if snap and snap.source_node_id == ga.account.node_id else None
 
 
+def next_review(checked_at):
+    month = checked_at.month + 6
+    year = checked_at.year + (month - 1) // 12
+    month = (month - 1) % 12 + 1
+    return checked_at.replace(year=year, month=month,
+        day=min(checked_at.day, calendar.monthrange(year, month)[1]))
+
+
 def fresh(snap):
-    return bool(snap and snap.checked_at >= timezone.now() - FRESHNESS)
+    return bool(snap and next_review(snap.checked_at) > timezone.now())
 
 
 def peer_of(ga, other):
@@ -230,8 +237,11 @@ def request_sync(values, user, force=False):
     values = list(values)
     jobs, count = latest_jobs(values), 0
     now = timezone.now()
-    reconcile = {str(ga.pk) for row in pairs(values) if row["state"] == "conflict"
-                 for ga in (row["a"], row["b"]) if ga.pk}
+    # Discovery of a new character/lobby invalidates the review only in its world
+    # and organization. Heartbeats can check this without opening the game.
+    newest = {(row["account__organization_id"], row["server_id"]): row["created"]
+        for row in accounts().filter(account__organization_id__in={ga.account.organization_id for ga in values},
+            server_id__in={ga.server_id for ga in values}).order_by().values("account__organization_id", "server_id").annotate(created=Max("created_at"))}
     changed_targets = {(ga.server_id, job_inputs(jobs[str(ga.pk)]).get("target_name", "").casefold()): jobs[str(ga.pk)].finished_at
                        for ga in values if str(ga.pk) in jobs and jobs[str(ga.pk)].status == "finished"
                        and job_inputs(jobs[str(ga.pk)]).get("mode", "read") != "read"}
@@ -246,17 +256,29 @@ def request_sync(values, user, force=False):
         changed_at = changed_targets.get((ga.server_id, ga.name.casefold()))
         uncertain_write = bool(job and job.status=="error" and job_inputs(job).get("mode", "read")!="read"
                                and (not snap or snap.checked_at < job.created_at))
-        needs_confirmation = uncertain_write or str(ga.pk) in reconcile or bool(changed_at and (not snap or snap.checked_at < changed_at))
+        needs_confirmation = uncertain_write or bool(changed_at and (not snap or snap.checked_at < changed_at))
         if job and job.created_at > now-timedelta(seconds=60) and not needs_confirmation:
             continue
-        if not needs_confirmation and snap and snap.checked_at > now-(timedelta(seconds=30) if force else REFRESH_AFTER):
-            continue
+        if not needs_confirmation:
+            attempted_at = max([stamp for stamp in (snap.checked_at if snap else None,
+                job.created_at if job and job_inputs(job).get("mode", "read") == "read" else None) if stamp], default=None)
+            if force:
+                if attempted_at and attempted_at > now-timedelta(seconds=30):
+                    continue
+            elif attempted_at and next_review(attempted_at) > now and newest.get(
+                    (ga.account.organization_id, ga.server_id), attempted_at) <= attempted_at:
+                continue
         try:
             queue(ga.pk, "read", user=user)
         except ValueError:
             continue
         count += 1
     return count
+
+
+def sync_from_heartbeat(node):
+    """Queue due reviews even with the page closed; never create/accept treaties."""
+    return request_sync(accounts().filter(account__node=node, account__organization_id=node.organization_id), None)
 
 
 def panel_context(user, organization):
@@ -302,7 +324,7 @@ def panel_context(user, organization):
             waiting.append({"account":ga, "status":status, "reason":reason, "checked_at":snap.checked_at if snap else None})
     counts = {key:sum(r["category"]==key for r in rows) for key in ("active","pending","attention")}
     limited = any(item["status"] != "loading" for item in waiting)
-    sync_label = ("Sincronização parcial" if any(fresh(observation(ga)) for ga in values) else "Aguardando sincronização") if limited else "Atualização automática"
+    sync_label = ("Sincronização parcial" if any(fresh(observation(ga)) for ga in values) else "Aguardando sincronização") if limited else "Revisão semestral"
     metadata = {"busy":busy, "limited":limited, "label":sync_label, "counts":counts, "total":len(rows), "operations":[
         {"id":str(j.pk), "status":j.status, "mode":job_inputs(j).get("mode","read")}
         for j in jobs.values() if j.created_at > timezone.now()-timedelta(minutes=30)

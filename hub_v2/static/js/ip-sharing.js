@@ -2,7 +2,7 @@
 window.ipSharingPanel = function () {
   return {
     tab: 'all', search: '', counts: {active: 0, pending: 0, attention: 0},
-    requesting: false, syncing: false, limited: false, syncLabel: 'Atualização automática', connectionError: false, hasRecords: false,
+    requesting: false, syncing: false, limited: false, syncLabel: 'Revisão semestral', connectionError: false, hasRecords: false,
     _timer: null, _lastSync: 0, _operations: {}, _destroyed: false, _writing: false, _beforeSwap: null, _pendingWrites: [], _root: null, _results: null, _needsSync: false,
     init() {
       this._root = this.$el;
@@ -38,7 +38,7 @@ window.ipSharingPanel = function () {
       this.counts = data.counts;
       this.syncing = !!data.busy;
       this.limited = !!data.limited;
-      this.syncLabel = data.label || 'Atualização automática';
+      this.syncLabel = data.label || 'Revisão semestral';
       this.hasRecords = data.total > 0;
       const completed = {cancel:'Acordo desfeito no jogo.', decline:'Pedido recusado no jogo.',
         accept:'Partilha aceita e confirmada no jogo.', invite:'Pedido enviado e confirmado no jogo.'};
@@ -95,8 +95,7 @@ window.ipSharingPanel = function () {
     },
     async tick() {
       if (this.paused() || this.requesting) return this.schedule();
-      if (this._root.dataset.manage === '1' && Date.now() - this._lastSync > 60000) await this.sync(false);
-      else await this.send('GET');
+      await this.send('GET');
     },
     chooseAction(element) {
       const data = {...element.dataset};

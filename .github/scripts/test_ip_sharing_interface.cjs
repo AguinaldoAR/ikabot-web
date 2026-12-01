@@ -56,7 +56,10 @@ test('automatic reads, quiet filters and mobile layout work without navigation o
     const {browser,page,state}=await setup(width);
     try {
       await page.waitForFunction(()=>!document.querySelector('.ip-share')._x_dataStack[0].requesting);
-      assert.ok(state.requests.some(r=>r.mode==='sync'),'the initial game read is automatic');
+      assert.ok(state.requests.some(r=>r.mode==='sync'),'opening the page checks review eligibility');
+      const syncCount=state.requests.length;
+      await page.evaluate(async()=>{const panel=document.querySelector('.ip-share')._x_dataStack[0];panel._lastSync=0;await panel.tick();});
+      assert.equal(state.requests.length,syncCount,'polling only reads saved results, without requesting another game review');
       assert.equal(await page.getByRole('button',{name:'Verificar',exact:true}).count(),0);
       assert.equal(await page.getByText('IP compartilhado com',{exact:false}).count(),0);
       await page.evaluate(()=>{document.documentElement.style.scrollBehavior='auto';window.scrollTo(0,120);});

@@ -172,14 +172,6 @@ class DiplomacyCheckRunner(BaseRunner):
             messages = result.get("messages", [])
             self.log(jid, "info", f"Inbox: {len(messages)} mensagens encontradas")
 
-            # Keep current agreements fresh without interpreting old invitations as active treaties.
-            try:
-                from game_client.actions.ip_sharing import IPSharingAction
-                sharing = IPSharingAction(client).read()
-                save_ip_sharing(self.hub, ga_id, client, sharing)
-            except Exception:
-                self.log(jid, "warning", "Não foi possível atualizar a lista de partilha; a leitura anterior foi preservada.")
-
             # Salvar todas as mensagens no hub (upsert) e obter UUIDs para referência no Telegram
             msg_uuid_map: dict[str, str] = {}  # game_msg_id → db_uuid
             if messages:
