@@ -139,9 +139,11 @@
 
 {# ── Per Game Account Cards ── #}
 {% if account_cards %}
-<div class="space-y-6">
+<div class="space-y-6" id="gc-list" data-order-url="{% url 'game:card-order' %}">
   {% for card in account_cards %}
-  <div class="card game-card {% if card.under_attack %}under-attack{% endif %}" x-data="{ tab: 'cities', open: true }" {% if forloop.first %}data-tour="game"{% endif %}
+  <div class="card game-card {% if card.under_attack %}under-attack{% endif %}" x-data="{ tab: '{{ card.pref.default_tab|default:'cities' }}', open: {% if card.pref.collapsed %}false{% else %}true{% endif %} }" {% if forloop.first %}data-tour="game"{% endif %}
+       data-pref="{{ card.pref_json }}" data-pref-image="{{ card.pref_image }}" data-pref-image-id="{{ card.pref_image_id }}"
+       data-prefs-url="{% url 'game:card-prefs' card.game_account_id %}" {% if card.pirate_raids or card.on_vacation %}data-alert="1"{% endif %}
        {% if card.under_attack %}style="border-color: var(--ik-bad); box-shadow: 0 0 0 2px rgba(187,81,67,0.35), 0 10px 30px rgba(187,81,67,0.18); background: linear-gradient(180deg, rgba(187,81,67,0.06), transparent 40%);"{% elif card.pirate_raids %}style="border-color: #6b4f2a; box-shadow: 0 0 0 2px rgba(107,79,42,0.30), 0 10px 30px rgba(107,79,42,0.14); background: linear-gradient(180deg, rgba(107,79,42,0.06), transparent 40%);"{% elif card.on_vacation %}style="border-color: var(--ik-sea); box-shadow: 0 0 0 2px rgba(79,134,185,0.30), 0 10px 30px rgba(79,134,185,0.14); background: linear-gradient(180deg, rgba(79,134,185,0.07), transparent 40%);"{% endif %}
        data-node="{{ card.account.node_id }}"
        data-account="{{ card.account.pk }}"
@@ -183,6 +185,8 @@
          :style="open ? 'border-bottom: 2px solid var(--ik-line)' : ''"
          @click="open = !open">
       <div class="flex items-center gap-3">
+        {# N-274: arrastar pela alça muda a ordem dos cartões #}
+        <span class="gc-handle" title="Arrastar para reordenar" @click.stop><i class="bi bi-grip-vertical"></i></span>
         {# imagem da conta (N-88): clicar abre o seletor; sem imagem mostra as iniciais #}
         <button type="button" class="flex flex-shrink-0 items-center justify-center overflow-hidden text-sm font-bold"
                 style="width: 44px; height: 44px; border-radius: 9999px; padding: 0; {% if card.avatar_url %}border: 1px solid rgba(79,134,185,0.25); background: linear-gradient(180deg, #fffdf8, #f4ecda);{% else %}border: 0; background: linear-gradient(135deg, var(--ik-sea), var(--ik-sea-dark)); color: #fff;{% endif %}"
@@ -196,7 +200,8 @@
         </button>
         <div>
           <div class="flex items-center gap-2">
-            <h3 class="text-sm font-semibold text-ink ik-pv">{{ card.player_name|default:card.account.label }}</h3>
+            <h3 class="text-sm font-semibold text-ink ik-pv" data-gc="name" data-default="{{ card.player_name|default:card.account.label }}">{{ card.pref.display_name|default:card.player_name|default:card.account.label }}</h3>
+            <span class="gc-tag" data-gc="tag" {% if not card.pref.tag %}hidden{% endif %} style="background: {{ card.pref.accent|default:'var(--ik-sea)' }};">{{ card.pref.tag }}</span>
             {% if card.under_attack %}
             <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-white animate-pulse"
                   style="background: var(--ik-bad);" title="{{ card.attack_hostile_count }} movimento(s) hostil(is)">
@@ -227,18 +232,18 @@
             {% endif %}
             {% control_chip card.game_account_id %}
           </div>
-          <p class="text-xs text-muted"><span class="ik-pv">{{ card.server_id|world }}</span> &middot; {{ card.city_count }} cidades</p>
+          <p class="text-xs text-muted"><span data-gc="player" class="ik-pv" {% if not card.pref.display_name %}hidden{% endif %}>{{ card.player_name|default:card.account.label }} &middot; </span><span class="ik-pv">{{ card.server_id|world }}</span> &middot; {{ card.city_count }} cidades</p>
         </div>
       </div>
 
       <div class="flex items-center gap-4">
         {# Quick stats with Ikariam icons #}
         <div class="hidden md:flex items-center gap-3 text-xs">
-          <span class="flex items-center gap-1" title="Ouro">
+          <span class="flex items-center gap-1" title="Ouro" data-gc-ind="gold" {% if "gold" not in card.pref.indicators %}data-gc-off{% endif %}>
             <img src="{% static 'game/resources/icon_gold.png' %}" class="w-4 h-4"> {{ card.gold|intcomma }}
           </span>
           {% if card.player_score.total %}
-          <span class="relative group flex items-center gap-1 cursor-help">
+          <span class="relative group flex items-center gap-1 cursor-help" data-gc-ind="points" {% if "points" not in card.pref.indicators %}data-gc-off{% endif %}>
             <i class="bi bi-trophy-fill" style="color: var(--ik-gold);"></i> {{ card.player_score.total|intcomma }}
             <div class="pointer-events-none absolute right-0 top-full z-20 mt-1 hidden w-48 rounded-lg border border-[var(--ik-line)] bg-paper p-2.5 text-left shadow-xl group-hover:block">
               <div class="text-[10px] font-bold text-ink mb-1.5">Pontos: {{ card.player_score.total|intcomma }}</div>
@@ -257,7 +262,7 @@
             </div>
           </span>
           {% endif %}
-          <span class="relative group flex items-center gap-1 {% if card.income > 0 %}text-green-600{% elif card.income < 0 %}text-red-500{% endif %} cursor-help">
+          <span class="relative group flex items-center gap-1 {% if card.income > 0 %}text-green-600{% elif card.income < 0 %}text-red-500{% endif %} cursor-help" data-gc-ind="income" {% if "income" not in card.pref.indicators %}data-gc-off{% endif %}>
             <i class="bi bi-graph-up-arrow"></i> {{ card.income|intcomma }}/h
             {# Financial breakdown tooltip #}
             <div class="pointer-events-none absolute right-0 top-full z-20 mt-1 hidden w-48 rounded-lg border border-[var(--ik-line)] bg-paper p-2.5 text-left shadow-xl group-hover:block">
@@ -313,16 +318,16 @@
               </div>
             </div>
           </span>
-          <span class="flex items-center gap-1" title="Transportes">
+          <span class="flex items-center gap-1" title="Transportes" data-gc-ind="transport" {% if "transport" not in card.pref.indicators %}data-gc-off{% endif %}>
             <i class="bi bi-truck"></i> {{ card.free_transporters }}/{{ card.max_transporters }}
           </span>
           {% if card.max_freighters %}
-          <span class="flex items-center gap-1" title="Cargueiros">
+          <span class="flex items-center gap-1" title="Cargueiros" data-gc-ind="transport" {% if "transport" not in card.pref.indicators %}data-gc-off{% endif %}>
             <i class="bi bi-truck-flatbed"></i> {{ card.free_freighters }}/{{ card.max_freighters }}
           </span>
           {% endif %}
           {% if card.wine_spendings %}
-          <span class="relative group flex items-center gap-1 {% if card.net_wine_rate < 0 %}text-red-500{% else %}text-green-600{% endif %} cursor-help">
+          <span class="relative group flex items-center gap-1 {% if card.net_wine_rate < 0 %}text-red-500{% else %}text-green-600{% endif %} cursor-help" data-gc-ind="wine" {% if "wine" not in card.pref.indicators %}data-gc-off{% endif %}>
             <img src="{% static 'game/resources/icon_wine.png' %}" class="w-4 h-4">
             {% if card.net_wine_rate > 0 %}+{% endif %}{{ card.net_wine_rate|floatformat:0 }}/h
             {# Wine balance tooltip #}
@@ -362,13 +367,17 @@
         </div>
 
         {% if card.snapshot %}
-        <span class="text-[10px] text-muted" title="Última atualização">
+        <span class="text-[10px] text-muted" title="Última atualização" data-gc-ind="updated" {% if "updated" not in card.pref.indicators %}data-gc-off{% endif %}>
           <i class="bi bi-clock"></i> {{ card.snapshot.updated_at|timesince }}
         </span>
         {% endif %}
 
         {# Action buttons (stop propagation to prevent collapse) #}
         <div class="flex items-center gap-1" @click.stop>
+          <button type="button" class="btn btn-secondary btn-sm !px-2 !py-1" title="Personalizar cartão"
+                  @click="$dispatch('gc-open', {id: '{{ card.game_account_id }}'})">
+            <i class="bi bi-gear text-xs"></i>
+          </button>
           <button hx-post="{% url 'game:run-action' %}"
                   hx-vals='{"game_account_id": "{{ card.game_account.pk }}", "action_code": "100"}'
                   hx-swap="none"
@@ -1052,6 +1061,7 @@
 </div>{# end x-data gameDashboard #}
 
 {% include "accounts/partials/avatar_picker.html" %}
+{% include "game/partials/card_customizer.html" %}
 {% include "game/_quick_build.html" %}
 
 {{ kpi_history|json_script:"game-dashboard-history" }}

@@ -5,6 +5,7 @@ Snapshots are per GameAccount (one per Ikariam server character).
 The ``account`` FK is kept for convenience / backward compatibility.
 """
 
+from django.conf import settings
 from django.db import models
 
 from apps.orgs.scope import OrgScopedManager
@@ -116,3 +117,32 @@ class AccountHistoryMetric(models.Model):
 
     class Meta:
         indexes = [models.Index(fields=["game_account", "captured_at"], name="game_metric_account_time")]
+
+
+class CardImage(UUIDTimestampModel):
+    """N-274: an image a user uploaded for the account cards — kept as a file in the persistent media folder
+    (MEDIA_ROOT/card_images/<user>/), reduced and re-encoded by the hub; only its owner sees it. A gallery: the same
+    image can be the background of many cards."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="card_images")
+    path = models.CharField(max_length=255)           # relative to MEDIA_ROOT
+    width = models.PositiveIntegerField(default=0)
+    height = models.PositiveIntegerField(default=0)
+
+    class Meta:
+        ordering = ["-created_at"]
+
+
+class DashboardCardPref(UUIDTimestampModel):
+    """N-274: how one user sees one account's card on the Painel do Jogo — its place in the list, its settings (name,
+    tag, accent, indicators, tab, density, collapsed) and its style (theme, background, texture, animation). Each user
+    arranges their own panel."""
+
+    user = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.CASCADE, related_name="dashboard_card_prefs")
+    game_account = models.ForeignKey("accounts.GameAccount", on_delete=models.CASCADE, related_name="dashboard_card_prefs")
+    position = models.PositiveIntegerField(null=True, blank=True)
+    settings = models.JSONField(default=dict, blank=True)
+    image = models.ForeignKey(CardImage, on_delete=models.SET_NULL, null=True, blank=True, related_name="cards")
+
+    class Meta:
+        constraints = [models.UniqueConstraint(fields=["user", "game_account"], name="game_card_pref_unique")]

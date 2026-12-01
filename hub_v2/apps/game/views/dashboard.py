@@ -13,6 +13,7 @@ from django.contrib.auth.mixins import LoginRequiredMixin
 from django.db.models import Prefetch
 from django.core.cache import cache
 from django.http import JsonResponse
+from django.urls import reverse
 from django.utils import timezone
 from django.views import View
 from django.views.generic import TemplateView
@@ -43,7 +44,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         if cached is not None:
             ctx.update(cached)
             ctx["now_epoch"] = int(timezone.now().timestamp())
-            return ctx
+            return self._with_card_prefs(ctx)
 
         accounts = list(
             Account.objects
@@ -593,6 +594,17 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         }
         cache.set(cache_key, cache_payload, _DASHBOARD_CACHE_TTL)
 
+        return self._with_card_prefs(ctx)
+
+    def _with_card_prefs(self, ctx):
+        """N-274: the user's order and look of the cards (kept per user, applied after the cached panel)."""
+        from apps.game.services import card_prefs
+
+        ctx["account_cards"] = card_prefs.apply(ctx.get("account_cards") or [], self.request.user)
+        ctx["card_ui"] = {"themes": card_prefs.THEMES, "accents": card_prefs.ACCENTS,
+                          "indicators": [{"key": k, "label": label} for k, label in card_prefs.INDICATORS],
+                          "gallery": card_prefs.gallery(self.request.user),
+                          "urls": {"order": reverse("game:card-order"), "upload": reverse("game:card-image-upload")}}
         return ctx
 
 

@@ -1,5 +1,6 @@
 from django.urls import path
 
+from .views.card_prefs import CardImageDeleteView, CardImageUploadView, CardImageView, CardOrderView, CardPrefsView
 from .views.temples import TemplesView
 from .views import (
     ActionCatalogView,
@@ -24,4 +25,10 @@ urlpatterns = [
     path("actions/", ActionCatalogView.as_view(), name="action-catalog"),
     path("construction/", ConstructionPanelView.as_view(), name="construction"),
     path("temples/", TemplesView.as_view(), name="temples"),
+    # N-274: the user's order and look of the account cards, and their image gallery
+    path("cards/order/", CardOrderView.as_view(), name="card-order"),
+    path("cards/<uuid:pk>/prefs/", CardPrefsView.as_view(), name="card-prefs"),
+    path("cards/images/", CardImageUploadView.as_view(), name="card-image-upload"),
+    path("cards/images/<uuid:pk>/", CardImageView.as_view(), name="card-image"),
+    path("cards/images/<uuid:pk>/delete/", CardImageDeleteView.as_view(), name="card-image-delete"),
 ]

@@ -268,6 +268,11 @@ STATIC_URL = "/static/"
 STATICFILES_DIRS = [BASE_DIR / "static"]
 STATIC_ROOT = BASE_DIR / "staticfiles"
 
+# --- Uploaded files (N-274) ---
+# a persistent folder mounted in the container (docker-compose: ${MEDIA_DIR:-./media}:/app/media); the files are served
+# by the hub's own views, each to its owner — there is no public MEDIA_URL
+MEDIA_ROOT = Path(os.environ.get("MEDIA_ROOT") or (BASE_DIR / "media"))
+
 # --- Custom settings (ikabot hub) ---
 
 REDIS_URL = os.environ.get("REDIS_URL", "redis://localhost:6379/0")

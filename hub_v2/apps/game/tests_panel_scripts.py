@@ -10,7 +10,8 @@ import re
 from django.contrib.auth import get_user_model
 from django.test import TestCase
 
-PANEL_SCRIPTS = ("js/game-dashboard-modals.js", "js/game-dashboard-charts.js", "js/game-dashboard-core.js")
+PANEL_SCRIPTS = ("js/game-dashboard-modals.js", "js/game-dashboard-charts.js", "js/game-dashboard-core.js",
+                 "js/game-card-style.js")
 
 
 def _local_scripts(html: str) -> list[str]:
