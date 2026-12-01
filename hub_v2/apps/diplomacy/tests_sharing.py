@@ -149,3 +149,14 @@ class IPSharingTests(TestCase):
             response = self.client.post("/diplomacy/ip-sharing/", {"game_account":str(self.a.pk),"mode":"read"})
         self.assertIn(response.status_code, [403,302])
         queue.assert_not_called()
+
+    def test_dynamic_verification_reports_legacy_agent_instead_of_silently_doing_nothing(self):
+        user = get_user_model().objects.create_user("sharing-owner", password="x", is_superuser=True)
+        self.client.force_login(user)
+        self.node.agent_version = "0.1.203"
+        self.node.save()
+        response = self.client.post("/diplomacy/ip-sharing/", {"game_account":str(self.a.pk),"mode":"read"},
+                                   HTTP_HX_REQUEST="true", HTTP_HX_BOOSTED="true", follow=True)
+        self.assertEqual(response.status_code, 200)
+        self.assertContains(response, 'data-toast="Atualize o agente para 0.2.0')
+        self.assertFalse(Job.objects.filter(action_code=32).exists())
