@@ -25,6 +25,7 @@ from core.runner_registry import register_runner
 from runners.base import BaseRunner, RunnerResult
 from sessions.game_session_service import LoginCooldownActive
 from services.island_donation import fetch_city_context
+from services.production_views import ProductionViewError, LuxuryResearchRequired, production_template
 from services.resource_transport import (
     PortBlockedError,
     is_game_flag_set,
@@ -1957,14 +1958,6 @@ class CollectResourcesRunner(BaseRunner):
             )
 
 
-class ProductionViewError(ValueError):
-    """The resource view cannot be interpreted; repeating worker allocations will not fix its shape."""
-
-
-class LuxuryResearchRequired(ProductionViewError):
-    """The game explicitly says luxury harvesting requires research."""
-
-
 @register_runner(23)
 class ModifyProductionRunner(BaseRunner):
     """Adjust sawmill and luxury worker allocation for one or more cities."""
@@ -2361,25 +2354,7 @@ class ModifyProductionRunner(BaseRunner):
         )
         payload = resp.json()
         self._update_action_request_from_payload(client, payload)
-        template_data = None
-        html = []
-        for item in payload if isinstance(payload, list) else []:
-            if not isinstance(item, list) or len(item) < 2:
-                continue
-            if item[0] == "updateTemplateData" and isinstance(item[1], dict):
-                data = item[1].get("js_ResourceSlider")
-                if isinstance(data, dict) and isinstance(data.get("slider"), dict):
-                    template_data = item[1]
-                    break
-            if item[0] == "changeView" and isinstance(item[1], list):
-                html.extend(part for part in item[1] if isinstance(part, str))
-        if template_data is None:
-            text = re.sub(r"<[^>]*>", " ", " ".join(html))
-            # Only explicit research notices mean 'locked'. Missing/changed data
-            # or a login redirect must not silently become a successful skip.
-            if resource_type == "tradegood" and re.search(r"\bSe\s+pesquisar\b.*?\bRiqueza\b", text, re.I | re.S):
-                raise LuxuryResearchRequired("Bem de luxo indisponível: pesquisa Riqueza pendente.")
-            raise ProductionViewError(f"Não foi possível ler o controle de trabalhadores de {resource_type}; resposta do jogo sem slider válido.")
+        template_data = production_template(payload, resource_type)
         slider = template_data["js_ResourceSlider"]["slider"]
         callback = slider.get("callback_data") or {}
         header_data = {}

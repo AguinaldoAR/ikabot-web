@@ -28,6 +28,23 @@ class LockedLuxuryTests(unittest.TestCase):
         self.runner.log = MagicMock()
         self.client = MagicMock()
 
+    @patch("services.island_donation.fetch_city_context", return_value={"island_id":"2", "tradegood_type":"3"})
+    def test_donation_baseline_can_read_wood_without_unresearched_luxury(self, context):
+        from services.island_donation import fetch_worker_baseline
+        self.client._request.side_effect = [MagicMock(json=MagicMock(return_value=slider())), MagicMock(json=MagicMock(return_value=LOCKED))]
+        baseline = fetch_worker_baseline(self.client, 1)
+        self.assertEqual(baseline["resource"]["current_workers"], 20)
+        self.assertTrue(baseline["tradegood"]["research_required"])
+        self.assertEqual(baseline["tradegood"]["max_workers"], 0)
+        self.client._ajax.assert_not_called()
+
+    @patch("services.island_donation.fetch_city_context", return_value={"island_id":"2", "tradegood_type":"3"})
+    def test_donation_baseline_does_not_hide_unknown_luxury_response(self, context):
+        from services.island_donation import fetch_worker_baseline
+        self.client._request.side_effect = [MagicMock(json=MagicMock(return_value=slider())), MagicMock(json=MagicMock(return_value=[["updateTemplateData", "unexpected"]]))]
+        with self.assertRaises(ProductionViewError):
+            fetch_worker_baseline(self.client, 1)
+
     def open(self, payload, resource_type="tradegood"):
         self.client._request.return_value.json.return_value = payload
         return self.runner._open_view(self.client, city_id="1", island_id="2", resource_type=resource_type, page_type="3")

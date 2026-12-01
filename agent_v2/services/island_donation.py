@@ -111,7 +111,8 @@ def fetch_worker_baseline(client, city_id: int) -> dict[str, Any]:
             },
         )
         payload = resp.json()
-        slider = payload[2][1]["js_ResourceSlider"]["slider"]
+        from services.production_views import production_template
+        slider = production_template(payload, resource_type)["js_ResourceSlider"]["slider"]
         callback = slider.get("callback_data") or {}
         max_workers = int(slider.get("max_value", callback.get("max_value", 0)) or 0)
         current_workers = int(slider.get("ini_value", callback.get("ini_workers", 0)) or 0)
@@ -125,7 +126,11 @@ def fetch_worker_baseline(client, city_id: int) -> dict[str, Any]:
         }
 
     resource = _slider("resource", "resource")
-    luxury = _slider("tradegood", context.get("tradegood_type") or "1")
+    from services.production_views import LuxuryResearchRequired
+    try:
+        luxury = _slider("tradegood", context.get("tradegood_type") or "1")
+    except LuxuryResearchRequired:
+        luxury = {"current_workers": 0, "max_workers": 0, "percent": 0, "research_required": True}
     return {
         **context,
         "resource": resource,
