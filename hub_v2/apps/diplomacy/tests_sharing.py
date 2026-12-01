@@ -47,8 +47,24 @@ class IPSharingTests(TestCase):
         }, content_type="application/json", HTTP_X_AGENT_TOKEN=self.key, HTTP_X_AGENT_NODE_ID=str(self.node.pk))
 
     def test_same_node_is_an_indication_and_never_proof_of_treaty_or_ip(self):
-        self.assertEqual(sharing.pairs(self.load()), [])
+        rows = sharing.pairs(self.load())
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["signals"], {"node"})
+        self.assertTrue(rows[0]["suggestion"])
+        self.assertEqual(rows[0]["state"], "unknown")
+        self.assertFalse(rows[0]["network_confirmed"])
         self.assertEqual(sharing.effective_ip(self.a), "")
+
+    def test_shared_ip_proxy_or_agent_requires_the_same_world(self):
+        self.node.proxy = "http://proxy.example:8080"
+        self.node.save()
+        fingerprint = next(iter(sharing.proxy_keys(self.a)))
+        self.snapshot(self.a, exit_ip="192.0.2.10", proxy_fingerprint=fingerprint)
+        self.snapshot(self.b, exit_ip="192.0.2.10", proxy_fingerprint=fingerprint)
+        self.assertEqual(sharing.pairs(self.load())[0]["signals"], {"node", "proxy", "ip"})
+        for world in ("s79-br", "s78-en", ""):
+            GameAccount.objects.filter(pk=self.b.pk).update(server_id=world)
+            self.assertEqual(sharing.pairs(self.load()), [])
 
     def test_current_empty_lists_mean_missing_and_stale_lists_mean_unknown(self):
         first = self.snapshot(self.a)

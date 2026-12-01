@@ -129,10 +129,13 @@ def pairs(game_accounts):
     owned = {(server, name.casefold()) for server, name in owned}
     for ga in values:
         names[(ga.server_id, ga.name.casefold())] = ga
+        if ga.server_id:
+            groups[(ga.server_id, "node", ga.account.node_id)].append(ga)
         for key in proxy_keys(ga):
-            groups[(ga.server_id, "proxy", key)].append(ga)
+            if ga.server_id:
+                groups[(ga.server_id, "proxy", key)].append(ga)
         ip = effective_ip(ga)
-        if ip:
+        if ip and ga.server_id:
             groups[(ga.server_id, "ip", ip)].append(ga)
     for (_, kind, _), members in groups.items():
         for a, b in combinations(members, 2):

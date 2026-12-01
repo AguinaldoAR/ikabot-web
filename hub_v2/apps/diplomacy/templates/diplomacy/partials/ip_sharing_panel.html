@@ -29,7 +29,7 @@
 {% if sharing_suggestions %}
 <details class="ip-share-details ip-share-connections">
   <summary><span><i class="bi bi-diagram-2"></i> Conexões para revisar</span><span class="ip-share-details-count">{{ sharing_suggestions|length }} <i class="bi bi-chevron-down"></i></span></summary>
-  <div class="ip-share-connections-note">Essas contas têm um nó ou proxy configurado em comum. Isso é um indício de conexão; não confirma o mesmo IP nem um acordo.</div>
+  <div class="ip-share-connections-note">Esses jogadores estão no mesmo mundo e têm um agente ou proxy em comum. Isso é um indício de conexão; não confirma o mesmo IP nem um acordo.</div>
   <div>{% for row in sharing_suggestions %}{% include "diplomacy/partials/ip_sharing_row.html" with suggestion=True %}{% endfor %}</div>
 </details>
 {% endif %}
