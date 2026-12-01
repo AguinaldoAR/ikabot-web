@@ -325,8 +325,12 @@ class IPSharingTests(TestCase):
         action = Job.objects.create(account=self.account, game_account=self.a, node=self.node, action_code=32,
             status="finished", inputs_json='{"mode":"accept","target_name":"Beta"}')
         Job.objects.filter(pk=action.pk).update(finished_at=timezone.now()-timedelta(seconds=5))
-        Job.objects.create(account=self.account, game_account=self.b, node=self.node, action_code=32,
+        previous_read = Job.objects.create(account=self.account, game_account=self.b, node=self.node, action_code=32,
             status="finished", inputs_json='{"mode":"read"}')
+        Job.objects.filter(pk=previous_read.pk).update(created_at=timezone.now()-timedelta(seconds=10))
         self.assertEqual(sharing.request_sync(self.load(),None),1)
         self.assertEqual(Job.objects.filter(status="queued",action_code=32).get().game_account_id,self.b.pk)
+        self.assertEqual(sharing.request_sync(self.load(),None),0)
+        queued = Job.objects.filter(status="queued",action_code=32).get()
+        Job.objects.filter(pk=queued.pk).update(status="error",created_at=timezone.now()-timedelta(seconds=2))
         self.assertEqual(sharing.request_sync(self.load(),None),0)

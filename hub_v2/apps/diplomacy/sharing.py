@@ -256,7 +256,9 @@ def request_sync(values, user, force=False):
         changed_at = changed_targets.get((ga.server_id, ga.name.casefold()))
         uncertain_write = bool(job and job.status=="error" and job_inputs(job).get("mode", "read")!="read"
                                and (not snap or snap.checked_at < job.created_at))
-        needs_confirmation = uncertain_write or bool(changed_at and (not snap or snap.checked_at < changed_at))
+        counterpart_not_checked = bool(changed_at and (not snap or snap.checked_at < changed_at)
+            and not (job and job_inputs(job).get("mode", "read") == "read" and job.created_at >= changed_at))
+        needs_confirmation = uncertain_write or counterpart_not_checked
         if job and job.created_at > now-timedelta(seconds=60) and not needs_confirmation:
             continue
         if not needs_confirmation:
