@@ -14,6 +14,10 @@
   .game-card.gc-card > .gc-tex svg { width: 100%; height: 100%; display: block; overflow: visible; }
   .game-card.gc-card > :not(.gc-bg):not(.gc-tex):not(.gc-fx) { position: relative; z-index: 1; }
   .game-card.gc-card > .gc-head { z-index: 3; }                     /* its tooltips above the table */
+  /* nothing clips the card now, so on a phone the header wraps instead of going past the card's edge */
+  .game-card .gc-head { flex-wrap: wrap; row-gap: .5rem; column-gap: .5rem; }
+  .game-card .gc-head > div:first-child { min-width: 0; flex: 1 1 auto; }
+  .game-card .gc-head > div:last-child { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; }
   .game-card.gc-accented { border-left: 4px solid var(--gc-accent) !important; }
   .game-card.gc-compact { padding-top: .7rem !important; padding-bottom: .7rem !important; }
   .game-card.gc-compact table td, .game-card.gc-compact table th { padding-top: 2px !important; padding-bottom: 2px !important; }
