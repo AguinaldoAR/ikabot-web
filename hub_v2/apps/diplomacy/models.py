@@ -11,6 +11,18 @@ from apps.orgs.scope import OrgScopedManager
 from core.mixins.models import UUIDTimestampModel
 
 
+class IPSharingSnapshot(UUIDTimestampModel):
+    """The current options screen, independent from historical inbox messages."""
+    objects = OrgScopedManager()
+    game_account = models.OneToOneField("accounts.GameAccount", on_delete=models.CASCADE,
+                                      related_name="ip_sharing_snapshot")
+    peers = models.JSONField(default=list)
+    checked_at = models.DateTimeField()
+    exit_ip = models.GenericIPAddressField(null=True, blank=True)
+    proxy_fingerprint = models.CharField(max_length=64, blank=True, default="")
+    source_node_id = models.UUIDField()
+
+
 class DiplomacyMessage(UUIDTimestampModel):
     """
     Mensagem de diplomacia capturada pelo runner DiplomacyCheckRunner.

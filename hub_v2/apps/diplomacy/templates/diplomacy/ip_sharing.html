@@ -1,0 +1,47 @@
+{% extends "base.html" %}
+{% block title %}Partilha de IP{% endblock %}
+{% block content %}
+<div class="space-y-5">
+  <div class="flex items-center justify-between gap-3">
+    <div><h1 class="text-xl font-bold text-ink">Partilha de IP</h1><p class="text-sm text-muted mt-1">Acordos atuais no jogo e contas que podem compartilhar a conexão.</p></div>
+    <a href="{% url 'diplomacy:inbox' %}" class="btn btn-secondary btn-sm">Mensagens</a>
+  </div>
+  <div class="card !p-4 text-sm">
+    <p>Mesmo agente ou proxy configurado é um indício. A confirmação do IP usa a saída medida da sessão; o acordo só aparece como ativo quando encontrado na lista do jogo.</p>
+    <p class="text-muted mt-2">Leituras de acordos valem por 24 horas; medições de IP, por 15 minutos. Verificar consulta o jogo. Enviar e aceitar exigem seu comando e respeitam as restrições do acordo no jogo.</p>
+  </div>
+  <div class="card !p-0 overflow-x-auto">
+    <table class="w-full text-sm"><thead><tr class="text-left border-b"><th class="p-4">Servidor e jogadores</th><th class="p-4">Conexão</th><th class="p-4">Acordo no jogo</th><th class="p-4">Ação</th></tr></thead><tbody>
+    {% for pair in sharing_pairs %}
+      <tr class="border-b"><td class="p-4"><span class="text-xs text-muted">{{ pair.a.server_id }}</span><div class="ik-pv font-semibold">{{ pair.a.name }} ↔ {{ pair.b.name }}</div></td>
+        <td class="p-4 text-xs text-muted">{{ pair.evidence }}</td>
+        <td class="p-4"><span class="{% if pair.state == 'active' %}text-success{% else %}text-warning{% endif %} ik-pv">{{ pair.label }}</span></td>
+        <td class="p-4">
+          {% if can_manage_sharing and pair.state == 'missing' %}
+          <form method="post" hx-boost="false" x-data="{}" @submit.prevent="$dispatch('confirm', {style:'primary',title:'Oferecer partilha de IP?',message:'O pedido será enviado de {{ pair.a.name|escapejs }} para {{ pair.b.name|escapejs }}. O acordo altera as interações permitidas pelo jogo.',onConfirm: () => $el.submit()})">
+            {% csrf_token %}<input type="hidden" name="mode" value="invite"><input type="hidden" name="game_account" value="{{ pair.a.pk }}"><input type="hidden" name="target" value="{{ pair.b.pk }}"><button class="btn btn-primary btn-sm">Enviar pedido</button>
+          </form>
+          {% elif can_manage_sharing and pair.acceptor %}
+          <form method="post" hx-boost="false" x-data="{}" @submit.prevent="$dispatch('confirm', {style:'primary',title:'Aceitar partilha de IP?',message:'O acordo entre {{ pair.a.name|escapejs }} e {{ pair.b.name|escapejs }} restringe as interações permitidas pelo jogo.',onConfirm: () => $el.submit()})">
+            {% csrf_token %}<input type="hidden" name="mode" value="accept"><input type="hidden" name="game_account" value="{{ pair.acceptor.pk }}"><input type="hidden" name="target" value="{{ pair.other.pk }}"><button class="btn btn-primary btn-sm">Aceitar pedido</button>
+          </form>
+          {% else %}<span class="text-xs text-muted">Use Verificar para atualizar</span>{% endif %}
+        </td>
+      </tr>
+    {% empty %}<tr><td colspan="4" class="p-6 text-muted">Nenhum par com conexão em comum ou acordo observado.</td></tr>{% endfor %}
+    </tbody></table>
+  </div>
+  <div class="card !p-4"><h2 class="font-semibold text-ink mb-3">Verificação por conta</h2>
+    <div class="grid gap-3 md:grid-cols-2">{% for ga in sharing_accounts %}
+      <div class="rounded-lg border p-3 flex justify-between gap-3 items-start">
+        <div><div class="ik-pv font-semibold">{{ ga.name }} <span class="text-xs text-muted">{{ ga.server_id }}</span></div>
+          <p class="text-xs text-muted">{% if ga.ip_sharing_snapshot %}Lido em {{ ga.ip_sharing_snapshot.checked_at|date:'d/m/Y H:i' }}{% else %}Sem leitura do jogo{% endif %} · Agent {{ ga.account.node.agent_version|default:'desconhecido' }}</p>
+          {% for peer in ga.ip_sharing_snapshot.peers %}<p class="text-xs ik-pv mt-1">{{ peer.name }} · {% if peer.state == 'active' %}acordo observado{% elif peer.state == 'incoming' %}convite recebido{% else %}pedido pendente{% endif %}</p>{% endfor %}
+        </div>
+        {% if can_manage_sharing %}<form method="post">{% csrf_token %}<input type="hidden" name="mode" value="read"><input type="hidden" name="game_account" value="{{ ga.pk }}"><button class="btn btn-secondary btn-sm">Verificar</button></form>{% endif %}
+      </div>
+    {% endfor %}</div>
+    <p class="text-xs text-muted mt-3">A verificação também acompanha os próximos jobs de Verificar Diplomacia. A versão mínima do agente é 0.2.0.</p>
+  </div>
+</div>
+{% endblock %}

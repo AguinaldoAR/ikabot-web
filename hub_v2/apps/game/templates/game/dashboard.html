@@ -201,6 +201,8 @@
         <div class="gc-title">
           <div class="flex items-center gap-2">
             <h3 class="text-sm font-semibold text-ink ik-pv" data-gc="name" data-default="{{ card.player_name|default:card.account.label }}">{{ card.pref.display_name|default:card.player_name|default:card.account.label }}</h3>
+            {% if card.ip_sharing_names %}<a @click.stop href="{% url 'diplomacy:ip-sharing' %}" class="text-xs ik-pv" title="Acordo observado no jogo"><i class="bi bi-link-45deg"></i> IP compartilhado com {{ card.ip_sharing_names|join:', ' }}</a>{% endif %}
+            {% if card.ip_sharing_warning %}<a @click.stop href="{% url 'diplomacy:ip-sharing' %}" class="text-xs text-warning" title="Conexão em comum é um indício; consulte o estado no jogo"><i class="bi bi-exclamation-triangle"></i> Verificar partilha</a>{% endif %}
             <span class="gc-tag" data-gc="tag" {% if not card.pref.tag %}hidden{% endif %} style="background: {{ card.pref.accent|default:'var(--ik-sea)' }};">{{ card.pref.tag }}</span>
             {% if card.under_attack %}
             <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-white animate-pulse"

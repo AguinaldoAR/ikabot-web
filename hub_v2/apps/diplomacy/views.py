@@ -35,6 +35,33 @@ class DiplomacyInboxView(FilterSortListView):
     )
 
 
+class IPSharingView(LoginRequiredMixin, View):
+    def get(self, request):
+        from django.shortcuts import render
+        from apps.access_control.policy import allowed
+        from . import sharing
+        game_accounts = list(sharing.accounts())
+        return render(request, "diplomacy/ip_sharing.html", {
+            "sharing_accounts": game_accounts, "sharing_pairs": sharing.pairs(game_accounts),
+            "can_manage_sharing": allowed(request.user, "organization.diplomacy.manage", request.organization),
+        })
+
+    def post(self, request):
+        from django.contrib import messages
+        from django.shortcuts import redirect
+        from django.core.exceptions import ValidationError
+        from apps.accounts.models import GameAccount
+        from . import sharing
+        try:
+            job = sharing.queue(request.POST.get("game_account"), request.POST.get("mode"),
+                                request.POST.get("target"), request.user)
+        except (ValueError, ValidationError, GameAccount.DoesNotExist) as exc:
+            messages.error(request, str(exc) if isinstance(exc, ValueError) else "Conta não encontrada.")
+        else:
+            messages.success(request, "Operação adicionada à fila. O estado será confirmado pela leitura do jogo.")
+        return redirect("diplomacy:ip-sharing")
+
+
 class DiplomacyActionView(LoginRequiredMixin, View):
     """POST: aceitar, recusar ou responder uma mensagem de diplomacia."""
 

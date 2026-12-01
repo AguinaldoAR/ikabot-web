@@ -11,6 +11,13 @@ from .constants import (
 
 
 ACTIONS = {
+    32: {
+        "name": "Compartilhamento de IP", "name_en": "IP sharing", "category": CAT_DIPLOMACY,
+        "icon": "bi-link-45deg", "runner": "ip_sharing", "requires_game_session": True,
+        "recurring": False, "long_running": False, "ready": True, "ui_hidden": True,
+        "description": "Consulta os acordos atuais ou executa um convite/aceite solicitado pelo operador.",
+        "inputs": [],
+    },
     601: {
         "name": "Monitor de Ilha",
         "name_en": "Island monitor",

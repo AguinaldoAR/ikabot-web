@@ -10,19 +10,21 @@ const read = file => fs.readFileSync(path.join(root, 'hub_v2', file), 'utf8');
 const fixtures = [
   { file: 'apps/notes/templates/notes/changelog.html', name: 'agent update', button: 'Atualizar pelo Hub', confirm: 'Atualizar agente' },
   { file: 'apps/settings_app/templates/settings_app/retention_run.html', name: 'retention', button: 'Confirmar e executar em lotes', confirm: 'Executar retenção', backup: true },
+  { file: 'apps/diplomacy/templates/diplomacy/ip_sharing.html', name: 'IP invitation', button: 'Enviar pedido', confirm: 'Confirmar', action: true, formIndex: 0 },
+  { file: 'apps/diplomacy/templates/diplomacy/ip_sharing.html', name: 'IP acceptance', button: 'Aceitar pedido', confirm: 'Confirmar', action: true, formIndex: 1 },
 ];
 const modal = read('templates/components/confirm_dialog.html')
   .split('<div x-data="confirmDialog()"')[1].replace(/{% endif %}/g, '');
 
 for (const fixture of fixtures) {
 const template = read(fixture.file);
-let form = template.match(/<form method="post"[\s\S]*?<\/form>/)[0]
+let form = template.match(/<form method="post"[\s\S]*?<\/form>/g)[fixture.formIndex || 0]
   .replace(/{% url 'accounts:node-request-update' node.pk %}/g, '/update')
   .replace(/{% csrf_token %}/g, '<input type="hidden" name="csrfmiddlewaretoken" value="test-token">')
   .replace(/{{ node.name\|escapejs }}/g, 'blackshadow-test')
   .replace(/{{ node.agent_version\|escapejs }}/g, '0.1.1')
   .replace(/{{ agent_release.version\|escapejs }}/g, '0.1.2');
-if (fixture.backup || fixture.name === 'platform access') form = form.replace('<form method="post"', '<form action="/update" method="post"');
+if (fixture.backup || fixture.action || fixture.name === 'platform access') form = form.replace('<form method="post"', '<form action="/update" method="post"');
 
 for (const navigation of ['direct', 'htmx']) {
   test(`${fixture.name} waits for confirmation after ${navigation} navigation`, async () => {

@@ -1,0 +1,88 @@
+"""N-265: sanitized structures captured from optionsIPSharing, 2026-12-01."""
+import unittest
+from unittest.mock import MagicMock
+
+from game_client.actions.ip_sharing import IPSharingAction, parse_sharing
+from game_client.exceptions import ActionError
+
+
+def listing(state=None):
+    body = '<form><input name="function" value="friendInviteExistingPlayer"></form><table><tr><th class="player center">Nome do jogador</th></tr>'
+    if state:
+        types = {"active": [114], "incoming": [112, 113], "pending": [111]}[state]
+        body += '<tr><td class="player center ">Partner</td><td class="actions center">'
+        for code in types:
+            body += f'<a href="?view=sendIKMessage&amp;receiverId=42&amp;msgType={code}">Ação</a>'
+        body += '</td></tr>'
+    return [["updateGlobalData", {"actionRequest": "fresh"}], ["changeView", ["optionsIPSharing", body+"</table>"]]]
+
+
+def compose(code=110, name="Partner", receiver="42"):
+    fields = {"action": "Messages", "function": "send", "receiverId": receiver, "msgType": str(code)}
+    body = ''.join(f'<input name="{k}" value="{v}">' for k,v in fields.items())
+    body += f'<a href="?view=avatarProfile&avatarId={receiver}">{name}</a>'
+    return [["changeView", ["sendIKMessage", body]]]
+
+
+class IPSharingTests(unittest.TestCase):
+    def setUp(self):
+        self.client = MagicMock()
+        self.client._action_request = "old"
+        self.action = IPSharingAction(self.client)
+
+    def replies(self, *values):
+        self.client._request.side_effect = [MagicMock(json=MagicMock(return_value=v)) for v in values]
+
+    def test_active_incoming_pending_and_empty_are_distinct(self):
+        for state in ("active", "incoming", "pending"):
+            self.assertEqual(parse_sharing(listing(state))["peers"], [{"name":"Partner", "player_id":"42", "state":state}])
+        self.assertEqual(parse_sharing(listing())["peers"], [])
+
+    def test_login_or_changed_page_is_not_an_empty_agreement_list(self):
+        for payload in ([], [["changeView",["optionsIPSharing","<div>Login</div>"]]], [["custom",["reload",{"link":"https://lobby.example"}]]]):
+            with self.assertRaises(ActionError):
+                parse_sharing(payload)
+
+    def test_invitation_resolves_exact_player_then_sends_once_and_reads_back(self):
+        self.replies(listing(), compose(), listing("pending"))
+        result = self.action.execute("invite", "Partner")
+        self.assertEqual(result["peers"][0]["state"], "pending")
+        self.client._ajax.assert_called_once()
+        params = self.client._ajax.call_args.args[1]
+        self.assertEqual((params["receiverId"], params["msgType"], params["actionRequest"]), ("42", "110", "fresh"))
+
+    def test_no_duplicate_invitation_or_accept_of_active_treaty(self):
+        for mode in ("invite", "accept"):
+            self.replies(listing("active"))
+            self.assertTrue(self.action.execute(mode, "Partner")["already_present"])
+        self.client._ajax.assert_not_called()
+
+    def test_accept_requires_current_invitation_and_confirms_active_state(self):
+        self.replies(listing("incoming"), compose(112), listing("active"))
+        self.assertEqual(self.action.execute("accept", "Partner")["peers"][0]["state"], "active")
+        self.assertEqual(self.client._ajax.call_args.args[1]["msgType"], "112")
+
+    def test_old_message_or_wrong_recipient_cannot_trigger_accept_or_invite(self):
+        self.replies(listing())
+        with self.assertRaises(ActionError):
+            self.action.execute("accept", "Partner")
+        self.replies(listing(), compose(name="Other Partner"))
+        with self.assertRaises(ActionError):
+            self.action.execute("invite", "Partner")
+        self.client._ajax.assert_not_called()
+
+    def test_unconfirmed_write_is_reported_without_resending(self):
+        self.replies(listing(), compose(), listing())
+        with self.assertRaisesRegex(ActionError, "não foi confirmado"):
+            self.action.execute("invite", "Partner")
+        self.client._ajax.assert_called_once()
+
+    def test_game_reload_refuses_before_any_write(self):
+        self.replies([["custom",["reload",{"link":"https://lobby.example/"}]]])
+        with self.assertRaises(ActionError):
+            self.action.execute("invite", "Partner")
+        self.client._ajax.assert_not_called()
+
+
+if __name__ == "__main__":
+    unittest.main()

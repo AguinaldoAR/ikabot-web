@@ -22,6 +22,46 @@ _SEEN_KEY = "diplomacy_seen_ids"
 _SEEN_MAX = 500
 
 
+def save_ip_sharing(hub, ga_id, client, result):
+    from urllib.parse import urlparse
+    from hashlib import sha256
+    from core.heartbeat import _fetch_external_ip
+
+    proxy_url = str(getattr(client.session, "_proxy_url", "") or "")
+    parsed = urlparse(proxy_url if "://" in proxy_url else "http://" + proxy_url) if proxy_url else None
+    fingerprint = sha256(f"{(parsed.hostname or '').lower()}:{parsed.port or 0}".encode()).hexdigest() if parsed else ""
+    payload = {"game_account_id": str(ga_id), "peers": result["peers"], "proxy_fingerprint": fingerprint,
+               "exit_ip": _fetch_external_ip(proxy_url) or None}
+    return hub._post("/api/agent/diplomacy/ip-sharing/", payload)
+
+
+@register_runner(32)
+class IPSharingRunner(BaseRunner):
+    def execute(self, job):
+        from game_client.actions.ip_sharing import IPSharingAction
+
+        jid, aid, ga_id = job["job_id"], job["account_id"], job.get("game_account_id")
+        inputs = job.get("inputs") or {}
+        if not ga_id:
+            return RunnerResult(success=False, data={"error": "missing_game_account"})
+        creds = self.resolve_credentials(aid, {}, game_account_id=ga_id)
+        if not creds:
+            return RunnerResult(success=False, data={"error": "missing_credentials"})
+        client = None
+        try:
+            client = self.get_or_login_game_client(jid, aid, ga_id, creds)
+            result = IPSharingAction(client).execute(inputs.get("mode", "read"), inputs.get("target_name", ""))
+            save_ip_sharing(self.hub, ga_id, client, result)
+            self.log(jid, "info", f"Partilha verificada no jogo: {len(result['peers'])} parceiro(s).")
+            return RunnerResult(success=True, data=result)
+        except Exception as exc:
+            self.log(jid, "error", f"Partilha: {exc}. Verifique o estado antes de repetir um envio.")
+            return RunnerResult(success=False, data={"error": str(exc)})
+        finally:
+            if client is not None:
+                self.save_game_client(ga_id, client)
+
+
 def _build_telegram_text(msg: dict, db_uuid: str) -> str:
     """Formata uma mensagem do inbox para enviar via Telegram (HTML).
 
@@ -124,6 +164,14 @@ class DiplomacyCheckRunner(BaseRunner):
             result = client.get_diplomacy_inbox(city_id)
             messages = result.get("messages", [])
             self.log(jid, "info", f"Inbox: {len(messages)} mensagens encontradas")
+
+            # Keep current agreements fresh without interpreting old invitations as active treaties.
+            try:
+                from game_client.actions.ip_sharing import IPSharingAction
+                sharing = IPSharingAction(client).read()
+                save_ip_sharing(self.hub, ga_id, client, sharing)
+            except Exception:
+                self.log(jid, "warning", "Não foi possível atualizar a lista de partilha; a leitura anterior foi preservada.")
 
             # Salvar todas as mensagens no hub (upsert) e obter UUIDs para referência no Telegram
             msg_uuid_map: dict[str, str] = {}  # game_msg_id → db_uuid

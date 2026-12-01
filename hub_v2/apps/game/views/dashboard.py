@@ -601,6 +601,8 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         from apps.game.services import card_prefs
 
         ctx["account_cards"] = card_prefs.apply(ctx.get("account_cards") or [], self.request.user)
+        from apps.diplomacy.sharing import decorate_cards
+        ctx["account_cards"] = decorate_cards(ctx["account_cards"])
         ctx["card_ui"] = {"themes": card_prefs.themes_for_ui(), "accents": card_prefs.ACCENTS,
                           "indicators": [{"key": k, "label": label} for k, label in card_prefs.INDICATORS],
                           "gallery": card_prefs.gallery(self.request.user),

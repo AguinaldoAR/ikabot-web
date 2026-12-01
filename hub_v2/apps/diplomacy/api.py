@@ -18,9 +18,41 @@ from apps.accounts.models import GameAccount
 from core.auth.backends import AgentTokenAuthentication
 from core.auth.permissions import IsAgent
 
-from .models import DiplomacyMessage
+from .models import DiplomacyMessage, IPSharingSnapshot
 
 logger = logging.getLogger(__name__)
+
+
+class _PeerSerializer(serializers.Serializer):
+    name = serializers.CharField(max_length=128)
+    player_id = serializers.RegexField(r"^\d+$", max_length=32)
+    state = serializers.ChoiceField(choices=["active", "incoming", "pending"])
+
+
+class _SharingSerializer(serializers.Serializer):
+    game_account_id = serializers.UUIDField()
+    peers = _PeerSerializer(many=True, max_length=1000)
+    exit_ip = serializers.IPAddressField(allow_null=True)
+    proxy_fingerprint = serializers.RegexField(r"^[a-f0-9]{64}$", required=False, allow_blank=True, default="")
+
+
+class IPSharingSaveView(APIView):
+    authentication_classes = [AgentTokenAuthentication]
+    permission_classes = [IsAgent]
+
+    def post(self, request):
+        from django.shortcuts import get_object_or_404
+        from django.utils import timezone
+        serializer = _SharingSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        data = dict(serializer.validated_data)
+        # Token scope alone is organization-wide: also enforce the exact account's node.
+        ga = get_object_or_404(GameAccount, pk=data.pop("game_account_id"),
+                              account__node_id=request.agent_node_id)
+        IPSharingSnapshot.objects.update_or_create(game_account=ga, defaults={
+            **data, "checked_at": timezone.now(), "source_node_id": request.agent_node_id,
+        })
+        return Response({"saved": True})
 
 
 class _ActionSerializer(serializers.Serializer):

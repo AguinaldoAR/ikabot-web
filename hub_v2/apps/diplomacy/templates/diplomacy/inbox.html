@@ -8,7 +8,7 @@
 {% endblock %}
 
 {% block page_title %}Central de Mensagens{% endblock %}
-{% block page_subtitle %}Mensagens de diplomacia capturadas pelo agente{% endblock %}
+{% block page_subtitle %}Mensagens de diplomacia capturadas pelo agente · <a class="underline" href="{% url 'diplomacy:ip-sharing' %}">Partilha de IP</a>{% endblock %}
 
 {% block filter_dropdown %}
 <div x-data="{ filterOpen: false }" class="relative">

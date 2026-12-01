@@ -342,6 +342,7 @@ class WorldPlayerDetailView(WorldIntelBaseView):
                                                                owner_name__iexact=first.owner_name)} if organization else {}
         ctx["mark_multi"] = marks.get(PlayerMark.KIND_MULTI)
         ctx["mark_pirate"] = marks.get(PlayerMark.KIND_PIRATE)
+        ctx["mark_ip_share"] = marks.get(PlayerMark.KIND_IP_SHARE)
         return ctx
 
 
