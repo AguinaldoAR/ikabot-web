@@ -16,6 +16,7 @@ import base64
 import json
 import logging
 import re
+from pathlib import Path
 from urllib.parse import parse_qs, urlsplit
 
 from django.conf import settings
@@ -78,6 +79,8 @@ h1{{font-size:1.05rem;margin:0 0 .5rem}}p{{font-size:.9rem;line-height:1.45;marg
 
 # Added to the game's pages: tells the hub the tab is alive, and that it is leaving.
 # A page change inside the game also says "leaving"; the next page takes the lease back.
+MAP_TOUCH_SCRIPT = Path(__file__).with_name("map_touch.js").read_text(encoding="utf-8")
+
 PAGE_SCRIPT = """<script>(function(){if(window.__ikabotControl)return;window.__ikabotControl=1;var u='/__ikabot/';
 function beat(){fetch(u+'heartbeat',{method:'POST',credentials:'same-origin',keepalive:true}).then(function(r){
 if(r.status===410){location.replace(u+'ended');}}).catch(function(){});}
@@ -100,7 +103,10 @@ def page_script(session: ManualControlSession) -> str:
     if services.cinema_local_allowed():
         text += " · YouTube local autorizado"
     background = "rgba(170,35,25,.92)" if summary["level"] == "bad" else "rgba(40,30,15,.82)"
-    return PAGE_SCRIPT.replace("__PILL_TEXT__", json.dumps(text)).replace("__PILL_BG__", background)
+    return (
+        "<script>" + MAP_TOUCH_SCRIPT + "</script>"
+        + PAGE_SCRIPT.replace("__PILL_TEXT__", json.dumps(text)).replace("__PILL_BG__", background)
+    )
 
 
 def _page(title: str, *lines: str, status: int = 200) -> HttpResponse:

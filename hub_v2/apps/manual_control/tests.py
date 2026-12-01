@@ -13,6 +13,7 @@ from apps.audit.models import AuditEvent
 from apps.jobs.models import Job, JobLog
 from apps.manual_control import gateway, services
 from apps.manual_control.models import HeldJob, ManualControlSession
+from apps.orgs.models import Membership
 
 GATEWAY = {
     "MANUAL_GATEWAY_DOMAIN": "gw.test",
@@ -61,6 +62,8 @@ class _Base(TestCase):
             account=self.account, lobby_account_id=73, server_id="s8-br", server_language="br", server_number=8, name="Outra",
         )
         self.user = get_user_model().objects.create_user("operador", password="x")
+        # Legacy user creation now defaults to read-only; this fixture operates the account.
+        Membership.objects.filter(user=self.user, organization=self.node.organization).update(role=Membership.OWNER)
         self.agent = FakeAgent()
         for name in ("send", "poll", "call"):
             patcher = patch(f"apps.manual_control.rpc.{name}", side_effect=getattr(self.agent, name))
@@ -200,7 +203,8 @@ class JobGateTests(_Base):
     def _report(self, job, status="running"):
         return self.client.post(
             f"/api/agent/jobs/{job.pk}/status/", {"status": status, "agent": "a1"},
-            content_type="application/json", HTTP_X_AGENT_TOKEN="test-agent-token",
+            content_type="application/json", HTTP_X_AGENT_TOKEN=self.node.new_agent_token,
+            HTTP_X_AGENT_NODE_ID=str(self.node.pk),
         )
 
     def test_a_job_does_not_start_while_the_account_is_under_manual_control(self):
@@ -741,6 +745,7 @@ class ProxyIndicatorTests(_Base):
         status = self.client.get(f"/game/control/{session.pk}/status/").json()
         self.assertEqual(status["proxy"]["level"], "ok")
         script = gateway.page_script(session)
+        self.assertIn(gateway.MAP_TOUCH_SCRIPT, script)
         self.assertIn(f"proxy P{self.reserved.pk}", script)
         self.assertIn("rgba(40,30,15,.82)", script)
         self.assertNotIn("__PILL", script)
