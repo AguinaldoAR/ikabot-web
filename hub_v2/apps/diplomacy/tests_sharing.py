@@ -93,7 +93,7 @@ class IPSharingTests(TestCase):
 
     def test_effective_ip_expires_and_node_change_invalidates_observation(self):
         snap = self.snapshot(self.a, exit_ip="192.0.2.10")
-        ga = self.load()[0]
+        ga = next(g for g in self.load() if g.pk == self.a.pk)
         self.assertEqual(sharing.effective_ip(ga), "192.0.2.10")
         snap.checked_at = timezone.now()-timedelta(minutes=16)
         snap.save()
