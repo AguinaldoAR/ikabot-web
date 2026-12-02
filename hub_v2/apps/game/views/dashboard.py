@@ -449,16 +449,17 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                     "garrison_troops": garrison_troops,
                     "garrison_ships": garrison_ships,
                     "transit": transit,
+                    # the totals are one's own forces: occupiers and blockaders have their own rows, never in the sum
                     "troop_columns": [
-                        {"name": name, "total": sum(row["unit_map"].get(name, 0) for city in enriched_cities for row in city.get("troop_rows", []))}
+                        {"name": name, "total": sum(row["unit_map"].get(name, 0) for city in enriched_cities for row in city.get("troop_rows", []) if row["kind"] == "own")}
                         for name in troop_columns
                     ],
                     "fleet_columns": [
-                        {"name": name, "total": sum(row["unit_map"].get(name, 0) for city in enriched_cities for row in city.get("fleet_rows", []))}
+                        {"name": name, "total": sum(row["unit_map"].get(name, 0) for city in enriched_cities for row in city.get("fleet_rows", []) if row["kind"] == "own")}
                         for name in fleet_columns
                     ],
-                    "troop_display_total": sum(row["total"] for city in enriched_cities for row in city.get("troop_rows", [])),
-                    "fleet_display_total": sum(row["total"] for city in enriched_cities for row in city.get("fleet_rows", [])),
+                    "troop_display_total": sum(row["total"] for city in enriched_cities for row in city.get("troop_rows", []) if row["kind"] == "own"),
+                    "fleet_display_total": sum(row["total"] for city in enriched_cities for row in city.get("fleet_rows", []) if row["kind"] == "own"),
                     "is_online": acct.node.is_online if acct.node else False,
                     "snapshot_epoch": int(snapshot.updated_at.timestamp()) if snapshot else None,
                     "city_names": [
@@ -604,6 +605,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
         from apps.diplomacy.sharing import decorate_cards
         ctx["account_cards"] = decorate_cards(ctx["account_cards"])
         ctx["card_ui"] = {"themes": card_prefs.themes_for_ui(), "accents": card_prefs.ACCENTS,
+                          "mottos": card_prefs.MOTTO_SUGGESTIONS, "motto_max": card_prefs.MOTTO_MAX,
                           "indicators": [{"key": k, "label": label} for k, label in card_prefs.INDICATORS],
                           "gallery": card_prefs.gallery(self.request.user),
                           "urls": {"order": reverse("game:card-order"), "upload": reverse("game:card-image-upload")}}

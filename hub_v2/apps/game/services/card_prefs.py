@@ -23,6 +23,23 @@ from pathlib import Path
 from django.conf import settings as django_settings
 from django.urls import reverse
 
+# a short line of the user's own beside the server (a motto, a quick note); these are only suggestions
+MOTTO_MAX = 80
+MOTTO_SUGGESTIONS = (
+    "Si vis pacem, para bellum.",
+    "Veni, vidi, vici.",
+    "Alea iacta est.",
+    "Molon labe.",
+    "A sorte favorece os audazes.",
+    "Com o escudo ou sobre ele.",
+    "Conhece o inimigo e a ti mesmo.",
+    "Toda guerra se baseia no engano.",
+    "Dividir para conquistar.",
+    "Nunca interrompa o inimigo quando ele erra.",
+    "Quem domina o mar domina tudo.",
+    "A melhor defesa é o ataque.",
+)
+
 ACCENTS = ("#c9a227", "#8b5e34", "#5f8f3e", "#4f86b9", "#2f7f78", "#b5523b", "#8a6bb5", "#6b6b6b")
 INDICATORS = (("gold", "Ouro"), ("points", "Pontos"), ("income", "Renda/h"), ("wine", "Vinho/h"),
               ("transport", "Transportes"), ("updated", "Última atualização"))
@@ -41,7 +58,7 @@ ANIMATIONS = ("none", "glow", "shimmer", "embers", "sparkles", "stars", "waves",
 TEXTURES = ("none", "lines", "waves", "map", "scribbles")   # drawn and animated by the page (vector, not a tile)
 
 DEFAULTS = {
-    "display_name": "", "tag": "", "accent": "", "indicators": [key for key, _label in INDICATORS],
+    "display_name": "", "tag": "", "motto": "", "accent": "", "indicators": [key for key, _label in INDICATORS],
     "default_tab": "cities", "density": "normal", "collapsed": False,
     "theme": "classic", "background": "none", "color1": "#fbe9c9", "color2": "#e9d3a8", "texture": "none",
     "animation": "none", "hover_only": False, "intensity": 60, "image_opacity": 85,
@@ -70,6 +87,7 @@ def clean_settings(data) -> dict:
     out = dict(DEFAULTS)
     out["display_name"] = _text(data.get("display_name"), 40)
     out["tag"] = _text(data.get("tag"), 20)
+    out["motto"] = _text(data.get("motto"), MOTTO_MAX)
     accent = str(data.get("accent") or "")
     out["accent"] = accent if _HEX.match(accent) else ""
     if isinstance(data.get("indicators"), list):

@@ -178,7 +178,11 @@
       // what the eye sees: the band over the paper, at the opacity chosen
       const seen = background ? luma * (url ? opacity : 1) + (url ? (1 - opacity) * 0.98 : 0) : 1;
       const dark = seen < 0.55;
+      // the name sits on the left, where the diagonal fade leaves about NAME_COVER of the image over the paper
+      const NAME_COVER = 0.42;
+      const darkLeft = seen * NAME_COVER + 0.98 * (1 - NAME_COVER) < 0.55;
       card.classList.toggle('gc-dark', dark);
+      card.classList.toggle('gc-dark-left', darkLeft);
       card.style.setProperty('--gc-tex', dark ? 'rgba(255,240,214,.95)' : (s.accent || '#8b5e34'));
     };
     if (url) imageLuma(url).then(setTone);
@@ -188,7 +192,7 @@
 
     const intensity = Math.max(0, Math.min(100, Number(s.intensity))) / 100;
     card.style.setProperty('--gc-int', String(intensity));
-    tex.style.opacity = kind ? String(0.18 + 0.62 * intensity) : '0';
+    tex.style.opacity = kind ? String(0.08 + 0.27 * intensity) : '0';   // a texture stays in the background
     ANIMATIONS.forEach((a) => card.classList.remove('gc-anim-' + a));
     if (ANIMATIONS.includes(s.animation)) card.classList.add('gc-anim-' + s.animation);
     card.classList.toggle('gc-hover-only', !!s.hover_only);
@@ -199,6 +203,11 @@
     if (name) name.textContent = name.title = s.display_name || name.dataset.default || '';
     const player = card.querySelector('[data-gc="player"]');
     if (player) player.hidden = !s.display_name;
+    const motto = card.querySelector('[data-gc="motto"]');
+    if (motto) {
+      motto.textContent = motto.title = s.motto || '';
+      motto.hidden = !s.motto;
+    }
     const tag = card.querySelector('[data-gc="tag"]');
     if (tag) {
       tag.textContent = s.tag || '';

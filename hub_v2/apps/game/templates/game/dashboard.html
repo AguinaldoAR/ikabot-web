@@ -240,6 +240,7 @@
 
       <div class="flex items-center gap-4" style="margin-left:auto;max-width:100%;">
         {# Quick stats with Ikariam icons #}
+        <div class="gc-statcol">
         <div class="gc-stats hidden md:flex items-center gap-3 text-xs">
           <span class="flex items-center gap-1" title="Ouro" data-gc-ind="gold" {% if "gold" not in card.pref.indicators %}data-gc-off{% endif %}>
             <img src="{% static 'game/resources/icon_gold.png' %}" class="w-4 h-4"> {{ card.gold|intcomma }}
@@ -366,6 +367,9 @@
             </div>
           </span>
           {% endif %}
+        </div>
+          {# N-274: the user's motto / quick note, under the indicators (the second line of the header) #}
+          <span class="gc-motto" data-gc="motto" title="{{ card.pref.motto }}" {% if not card.pref.motto %}hidden{% endif %}>{{ card.pref.motto }}</span>
         </div>
 
         {% if card.snapshot %}
@@ -708,259 +712,178 @@
     {# ══ TAB: Military ══ #}
     <div x-show="tab==='military'" x-transition>
       {% if card.troops or card.ships or card.cities %}
-      <div class="space-y-4">
-        <div class="grid grid-cols-1 md:grid-cols-2 gap-4">
-          <div class="p-3 rounded" style="background: var(--ik-sand-light);">
-            <h4 class="text-xs font-semibold text-muted mb-2">
-              <i class="bi bi-shield-shaded"></i> Tropas totais
-            </h4>
-            <p class="text-lg font-bold text-ink">{{ card.troop_total|intcomma }}</p>
-            {% if card.transit.troops %}<p class="text-[11px] text-muted">{{ card.garrison_troops|intcomma }} nas cidades · {{ card.transit.troops|intcomma }} em trânsito</p>{% endif %}
+      <div class="gm-tab">
+        {# the two totals, like the panel's summary cards #}
+        <div class="gm-sum">
+          <div class="gm-stat" style="--gm-c: #8b5e34; --gm-soft: rgba(139,94,52,.12);">
+            <span class="gm-stat-ic"><img src="{% static 'game/units/hoplita.png' %}" alt=""></span>
+            <div class="min-w-0">
+              <p class="gm-stat-l">Tropas</p>
+              <p class="gm-stat-v">{{ card.troop_total|intcomma }}</p>
+              <p class="gm-stat-s">{% if card.transit.troops %}{{ card.garrison_troops|intcomma }} nas cidades · {{ card.transit.troops|intcomma }} em trânsito{% endif %}</p>
+            </div>
           </div>
-          <div class="p-3 rounded" style="background: var(--ik-sand-light);">
-            <h4 class="text-xs font-semibold text-muted mb-2">
-              <i class="bi bi-water"></i> Frotas totais
-            </h4>
-            <p class="text-lg font-bold text-ink">{{ card.ship_total|intcomma }}</p>
-            {% if card.transit.ships %}<p class="text-[11px] text-muted">{{ card.garrison_ships|intcomma }} nas cidades · {{ card.transit.ships|intcomma }} em trânsito</p>{% endif %}
+          <div class="gm-stat" style="--gm-c: var(--ik-sea); --gm-soft: rgba(79,134,185,.12);">
+            <span class="gm-stat-ic"><img src="{% static 'game/units/trieme.png' %}" alt=""></span>
+            <div class="min-w-0">
+              <p class="gm-stat-l">Frotas</p>
+              <p class="gm-stat-v">{{ card.ship_total|intcomma }}</p>
+              <p class="gm-stat-s">{% if card.transit.ships %}{{ card.garrison_ships|intcomma }} nas cidades · {{ card.transit.ships|intcomma }} em trânsito{% endif %}</p>
+            </div>
           </div>
         </div>
 
         {# N-140: one's own troops and warships on their way (a move between cities is not a loss) #}
         {% if card.transit.movements %}
-        <div class="p-3 rounded" style="background: var(--ik-sand-light);">
-          <h4 class="text-xs font-semibold text-muted mb-2"><i class="bi bi-signpost-split"></i> Em trânsito</h4>
-          <div class="space-y-1">
+        <section class="gm-sec">
+          <h5 class="gm-h"><i class="bi bi-signpost-split"></i> Em trânsito</h5>
+          <div class="gm-moves">
             {% for move in card.transit.movements %}
-            <div class="flex flex-wrap items-center justify-between gap-2 text-xs">
+            <div class="gm-move">
               <span class="text-ink">{{ move.origin|default:"?" }} → {{ move.target|default:"?" }}{% if move.returning %} <span class="text-muted">(voltando)</span>{% endif %}</span>
               <span class="font-mono text-muted">{% if move.troops %}{{ move.troops|intcomma }} tropas{% endif %}{% if move.troops and move.ships %} · {% endif %}{% if move.ships %}{{ move.ships|intcomma }} navios{% endif %} · chega em {{ move.left_seconds|duration_human }}</span>
             </div>
             {% endfor %}
           </div>
-        </div>
+        </section>
         {% endif %}
 
         {# ── Occupation / Blockade alert cards ── #}
         {% for city in card.cities %}
         {% if city.city_occupied or city.harbour_occupied %}
-        <div class="mb-3 rounded-lg overflow-hidden" style="border-left:4px solid #dc2626;background:#fef2f2;" data-city-name="{{ city.name }}">
-          <div class="px-3 pt-2.5 pb-2">
-            <div class="flex items-center gap-1.5 text-[11px] font-bold text-red-800 mb-2">
-              <i class="bi bi-exclamation-triangle-fill text-red-600 text-xs"></i>
-              <span class="ik-pv">{{ city.name }}</span>
-            </div>
-            <div style="display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:0.5rem 0.75rem;">
-
-              {% if city.city_occupied %}
-              <span class="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700 whitespace-nowrap">
-                <i class="bi bi-flag-fill text-[9px]"></i> Ocupantes
-              </span>
-              <span class="text-xs text-red-800 min-w-0">
-                {% if city.occupation_forces %}{% for f in city.occupation_forces %}<strong>{{ f.player }}</strong> &mdash; <span class="font-mono">{{ f.total|intcomma }} un.</span>{% endfor %}
-                {% else %}{% if city.occupier_name %}{{ city.occupier_name }}{% else %}inimigo{% endif %} &mdash; nenhuma tropa{% endif %}
-              </span>
-              <button hx-post="{% url 'game:run-action' %}"
-                      hx-vals='{"game_account_id": "{{ card.game_account.pk }}", "action_code": "9002", "input_city_id": "{{ city.id }}", "input_city_name": "{{ city.name|escapejs }}", "input_revolt_type": "troops"}'
-                      hx-swap="none"
-                      class="btn btn-danger btn-sm whitespace-nowrap">
-                <i class="bi bi-shield-exclamation"></i> Revolta (tropas)
-              </button>
-              {% endif %}
-
-              {% if city.harbour_occupied %}
-              <span class="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700 whitespace-nowrap">
-                <i class="bi bi-water text-[9px]"></i> Bloqueio
-              </span>
-              <span class="text-xs text-red-800 min-w-0">
-                {% if city.blockade_forces %}{% for f in city.blockade_forces %}<strong>{{ f.player }}</strong> &mdash; <span class="font-mono">{{ f.total|intcomma }} navios</span>{% endfor %}
-                {% else %}{% if city.port_controller_name %}{{ city.port_controller_name }}{% else %}inimigo{% endif %} &mdash; nenhuma frota{% endif %}
-              </span>
-              <button hx-post="{% url 'game:run-action' %}"
-                      hx-vals='{"game_account_id": "{{ card.game_account.pk }}", "action_code": "9002", "input_city_id": "{{ city.id }}", "input_city_name": "{{ city.name|escapejs }}", "input_revolt_type": "ships"}'
-                      hx-swap="none"
-                      class="btn btn-danger btn-sm whitespace-nowrap">
-                <i class="bi bi-water"></i> Revolta (frotas)
-              </button>
-              {% endif %}
-
-            </div>
+        <div class="gm-alert" data-city-name="{{ city.name }}">
+          <div class="flex items-center gap-1.5 text-[11px] font-bold text-red-800 mb-2">
+            <i class="bi bi-exclamation-triangle-fill text-red-600 text-xs"></i>
+            <span class="ik-pv">{{ city.name }}</span>
+          </div>
+          <div style="display:grid;grid-template-columns:auto 1fr auto;align-items:center;gap:0.5rem 0.75rem;">
+            {% if city.city_occupied %}
+            <span class="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700 whitespace-nowrap">
+              <i class="bi bi-flag-fill text-[9px]"></i> Ocupantes
+            </span>
+            <span class="text-xs text-red-800 min-w-0">
+              {% if city.occupation_forces %}{% for f in city.occupation_forces %}<strong>{{ f.player }}</strong> &mdash; <span class="font-mono">{{ f.total|intcomma }} un.</span>{% endfor %}
+              {% else %}{% if city.occupier_name %}{{ city.occupier_name }}{% else %}inimigo{% endif %} &mdash; nenhuma tropa{% endif %}
+            </span>
+            <button hx-post="{% url 'game:run-action' %}"
+                    hx-vals='{"game_account_id": "{{ card.game_account.pk }}", "action_code": "9002", "input_city_id": "{{ city.id }}", "input_city_name": "{{ city.name|escapejs }}", "input_revolt_type": "troops"}'
+                    hx-swap="none"
+                    class="btn btn-danger btn-sm whitespace-nowrap">
+              <i class="bi bi-shield-exclamation"></i> Revolta (tropas)
+            </button>
+            {% endif %}
+            {% if city.harbour_occupied %}
+            <span class="inline-flex items-center gap-1 rounded-full bg-red-100 px-2 py-0.5 text-[10px] font-bold text-red-700 whitespace-nowrap">
+              <i class="bi bi-water text-[9px]"></i> Bloqueio
+            </span>
+            <span class="text-xs text-red-800 min-w-0">
+              {% if city.blockade_forces %}{% for f in city.blockade_forces %}<strong>{{ f.player }}</strong> &mdash; <span class="font-mono">{{ f.total|intcomma }} navios</span>{% endfor %}
+              {% else %}{% if city.port_controller_name %}{{ city.port_controller_name }}{% else %}inimigo{% endif %} &mdash; nenhuma frota{% endif %}
+            </span>
+            <button hx-post="{% url 'game:run-action' %}"
+                    hx-vals='{"game_account_id": "{{ card.game_account.pk }}", "action_code": "9002", "input_city_id": "{{ city.id }}", "input_city_name": "{{ city.name|escapejs }}", "input_revolt_type": "ships"}'
+                    hx-swap="none"
+                    class="btn btn-danger btn-sm whitespace-nowrap">
+              <i class="bi bi-water"></i> Revolta (frotas)
+            </button>
+            {% endif %}
           </div>
         </div>
         {% endif %}
         {% endfor %}
 
-        <div class="space-y-4">
-          <div>
-            <h5 class="text-[11px] font-semibold text-muted uppercase tracking-wider mb-2">
-              <i class="bi bi-shield-shaded"></i> Tropas por cidade
-            </h5>
-            {% if card.troop_columns %}
-            <div class="overflow-x-auto">
-              <table class="w-full text-xs">
-                <thead>
-                  <tr style="border-bottom: 2px solid var(--ik-line);">
-                    <th class="text-left py-2 px-2 text-muted font-semibold min-w-[180px]">Cidade</th>
-                    <th class="text-left py-2 px-2 text-muted font-semibold min-w-[180px]">Grupo</th>
-                    {% for unit in card.troop_columns %}
-                    <th class="text-center py-2 px-1 text-muted font-semibold min-w-[82px]">
-                      <div class="flex flex-col items-center gap-1">
-                        {% with icon=unit.name|unit_icon %}
-                        <img src="{% static icon %}"
-                             alt="{{ unit.name|unit_name }}"
-                             class="h-6 w-6 object-contain"
-                             loading="lazy">
-                        {% endwith %}
-                        <span class="leading-tight text-[10px]">{{ unit.name|unit_name }}</span>
-                      </div>
-                    </th>
-                    {% endfor %}
-                    <th class="text-right py-2 px-2 text-muted font-semibold">Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {% for city in card.cities %}
-                  {% for row in city.troop_rows %}
-                  <tr class="transition-colors {% if row.kind == 'enemy' %}bg-red-50 hover:bg-red-100{% else %}hover:bg-[var(--ik-sand-light)]{% endif %}"
-                      style="border-bottom: 1px solid var(--ik-line);" data-city-name="{{ city.name }}">
-                    {% if forloop.first %}
-                    <td class="py-2 px-2 align-top" rowspan="{{ city.troop_rows|length }}">
-                      <div class="flex items-center gap-1">
-                        <i class="bi bi-geo-alt-fill text-sea text-[10px]"></i>
-                        <span class="font-medium text-ink ik-pv">{{ city.name|default:"Cidade" }}</span>
-                        {% if city.x and city.y %}
-                        <span class="text-muted text-[10px]"><span class="ik-pv">[{{ city.x }}:{{ city.y }}]</span></span>
-                        {% endif %}
-                      </div>
-                    </td>
-                    {% endif %}
-                    <td class="py-1.5 px-2 text-left min-w-[180px]">
-                      <div class="flex items-center gap-1.5">
-                        {% if row.kind == 'enemy' %}
-                        <span class="inline-flex items-center gap-1 rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">
-                          <i class="bi bi-flag-fill text-[9px]"></i>{{ row.label }}
-                        </span>
-                        {% else %}
-                        <span class="inline-flex items-center gap-1 rounded-full bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold text-stone-700">
-                          <i class="bi bi-shield text-[9px]"></i>{{ row.label }}
-                        </span>
-                        {% endif %}
-                        {% if row.owner_name %}
-                        <span class="font-medium {% if row.kind == 'enemy' %}text-red-800{% else %}text-ink{% endif %}">{{ row.owner_name }}</span>
-                        {% endif %}
-                      </div>
-                    </td>
-                    {% for count in row.counts %}
-                    <td class="py-1 px-1 text-center font-mono {% if row.kind == 'enemy' %}text-red-800 font-semibold{% else %}text-ink{% endif %}">{{ count|intcomma }}</td>
-                    {% endfor %}
-                    <td class="py-1 px-2 text-right font-mono font-semibold {% if row.kind == 'enemy' %}text-red-800{% else %}text-ink{% endif %}">{{ row.total|intcomma }}</td>
-                  </tr>
+        {# troops and fleets: the resources table's look — unit pictures on top, thin rows, a total row #}
+        <section class="gm-sec">
+          <h5 class="gm-h"><i class="bi bi-shield-shaded"></i> Tropas por cidade</h5>
+          {% if card.troop_columns %}
+          <div class="overflow-x-auto">
+            <table class="gm-tbl">
+              <thead>
+                <tr>
+                  <th class="l">Cidade</th>
+                  {% for unit in card.troop_columns %}
+                  <th title="{{ unit.name|unit_name }}">{% with icon=unit.name|unit_icon %}<img src="{% static icon %}" alt="{{ unit.name|unit_name }}" loading="lazy">{% endwith %}</th>
                   {% endfor %}
+                  <th class="t">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for city in card.cities %}
+                {% for row in city.troop_rows %}
+                <tr class="{% if row.kind == 'enemy' %}enemy{% elif not row.total %}none{% endif %}" data-city-name="{{ city.name }}">
+                  <td class="l">
+                    {% if forloop.first %}<span class="gm-city ik-pv">{{ city.name|default:"Cidade" }}</span>{% if city.x and city.y %} <span class="gm-xy ik-pv">[{{ city.x }}:{{ city.y }}]</span>{% endif %}{% endif %}
+                    {% if row.kind == 'enemy' %}<span class="gm-enemy"><i class="bi bi-flag-fill"></i> {{ row.label }}{% if row.owner_name %}: {{ row.owner_name }}{% endif %}</span>{% endif %}
+                  </td>
+                  {% for count in row.counts %}
+                  <td>{% if count %}{{ count|intcomma }}{% else %}<span class="z">·</span>{% endif %}</td>
                   {% endfor %}
-                  <tr style="border-top: 2px solid var(--ik-line); background: var(--ik-sand-light);">
-                    <td class="py-2 px-2 font-semibold text-ink text-[11px]">Total exibido ({{ card.cities|length }})</td>
-                    <td class="py-2 px-2 font-semibold text-ink text-[11px]">Todos os grupos</td>
-                    {% for unit in card.troop_columns %}
-                    <td class="py-2 px-1 text-center font-mono font-bold text-ink">{{ unit.total|intcomma }}</td>
-                    {% endfor %}
-                    <td class="py-2 px-2 text-right font-mono font-bold text-ink">{{ card.troop_display_total|intcomma }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            {% else %}
-            <div class="text-sm text-muted py-3">Nenhuma tropa encontrada neste snapshot.</div>
-            {% endif %}
+                  <td class="t">{{ row.total|intcomma }}</td>
+                </tr>
+                {% endfor %}
+                {% endfor %}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td class="l">Total</td>
+                  {% for unit in card.troop_columns %}<td>{{ unit.total|intcomma }}</td>{% endfor %}
+                  <td class="t">{{ card.troop_display_total|intcomma }}</td>
+                </tr>
+              </tfoot>
+            </table>
           </div>
+          {% else %}
+          <div class="gm-empty"><i class="bi bi-shield"></i> Nenhuma tropa neste snapshot</div>
+          {% endif %}
+        </section>
 
-          <div>
-            <h5 class="text-[11px] font-semibold text-muted uppercase tracking-wider mb-2">
-              <i class="bi bi-water"></i> Frotas por cidade
-            </h5>
-            {% if card.fleet_columns %}
-            <div class="overflow-x-auto">
-              <table class="w-full text-xs">
-                <thead>
-                  <tr style="border-bottom: 2px solid var(--ik-line);">
-                    <th class="text-left py-2 px-2 text-muted font-semibold min-w-[180px]">Cidade</th>
-                    <th class="text-left py-2 px-2 text-muted font-semibold min-w-[180px]">Grupo</th>
-                    {% for unit in card.fleet_columns %}
-                    <th class="text-center py-2 px-1 text-muted font-semibold min-w-[82px]">
-                      <div class="flex flex-col items-center gap-1">
-                        {% with icon=unit.name|unit_icon %}
-                        <img src="{% static icon %}"
-                             alt="{{ unit.name|unit_name }}"
-                             class="h-6 w-6 object-contain"
-                             loading="lazy">
-                        {% endwith %}
-                        <span class="leading-tight text-[10px]">{{ unit.name|unit_name }}</span>
-                      </div>
-                    </th>
-                    {% endfor %}
-                    <th class="text-right py-2 px-2 text-muted font-semibold">Total</th>
-                  </tr>
-                </thead>
-                <tbody>
-                  {% for city in card.cities %}
-                  {% for row in city.fleet_rows %}
-                  <tr class="transition-colors {% if row.kind == 'enemy' %}bg-red-50 hover:bg-red-100{% else %}hover:bg-[var(--ik-sand-light)]{% endif %}"
-                      style="border-bottom: 1px solid var(--ik-line);" data-city-name="{{ city.name }}">
-                    {% if forloop.first %}
-                    <td class="py-2 px-2 align-top" rowspan="{{ city.fleet_rows|length }}">
-                      <div class="flex items-center gap-1">
-                        <i class="bi bi-geo-alt-fill text-sea text-[10px]"></i>
-                        <span class="font-medium text-ink ik-pv">{{ city.name|default:"Cidade" }}</span>
-                        {% if city.x and city.y %}
-                        <span class="text-muted text-[10px]"><span class="ik-pv">[{{ city.x }}:{{ city.y }}]</span></span>
-                        {% endif %}
-                      </div>
-                    </td>
-                    {% endif %}
-                    <td class="py-1.5 px-2 text-left min-w-[180px]">
-                      <div class="flex items-center gap-1.5">
-                        {% if row.kind == 'enemy' %}
-                        <span class="inline-flex items-center gap-1 rounded-full bg-red-100 px-1.5 py-0.5 text-[10px] font-semibold text-red-700">
-                          <i class="bi bi-anchor text-[9px]"></i>{{ row.label }}
-                        </span>
-                        {% else %}
-                        <span class="inline-flex items-center gap-1 rounded-full bg-stone-100 px-1.5 py-0.5 text-[10px] font-semibold text-stone-700">
-                          <i class="bi bi-water text-[9px]"></i>{{ row.label }}
-                        </span>
-                        {% endif %}
-                        {% if row.owner_name %}
-                        <span class="font-medium {% if row.kind == 'enemy' %}text-red-800{% else %}text-ink{% endif %}">{{ row.owner_name }}</span>
-                        {% endif %}
-                      </div>
-                    </td>
-                    {% for count in row.counts %}
-                    <td class="py-1 px-1 text-center font-mono {% if row.kind == 'enemy' %}text-red-800 font-semibold{% else %}text-ink{% endif %}">{{ count|intcomma }}</td>
-                    {% endfor %}
-                    <td class="py-1 px-2 text-right font-mono font-semibold {% if row.kind == 'enemy' %}text-red-800{% else %}text-ink{% endif %}">{{ row.total|intcomma }}</td>
-                  </tr>
+        <section class="gm-sec">
+          <h5 class="gm-h"><i class="bi bi-water"></i> Frotas por cidade</h5>
+          {% if card.fleet_columns %}
+          <div class="overflow-x-auto">
+            <table class="gm-tbl">
+              <thead>
+                <tr>
+                  <th class="l">Cidade</th>
+                  {% for unit in card.fleet_columns %}
+                  <th title="{{ unit.name|unit_name }}">{% with icon=unit.name|unit_icon %}<img src="{% static icon %}" alt="{{ unit.name|unit_name }}" loading="lazy">{% endwith %}</th>
                   {% endfor %}
+                  <th class="t">Total</th>
+                </tr>
+              </thead>
+              <tbody>
+                {% for city in card.cities %}
+                {% for row in city.fleet_rows %}
+                <tr class="{% if row.kind == 'enemy' %}enemy{% elif not row.total %}none{% endif %}" data-city-name="{{ city.name }}">
+                  <td class="l">
+                    {% if forloop.first %}<span class="gm-city ik-pv">{{ city.name|default:"Cidade" }}</span>{% if city.x and city.y %} <span class="gm-xy ik-pv">[{{ city.x }}:{{ city.y }}]</span>{% endif %}{% endif %}
+                    {% if row.kind == 'enemy' %}<span class="gm-enemy"><i class="bi bi-anchor"></i> {{ row.label }}{% if row.owner_name %}: {{ row.owner_name }}{% endif %}</span>{% endif %}
+                  </td>
+                  {% for count in row.counts %}
+                  <td>{% if count %}{{ count|intcomma }}{% else %}<span class="z">·</span>{% endif %}</td>
                   {% endfor %}
-                  <tr style="border-top: 2px solid var(--ik-line); background: var(--ik-sand-light);">
-                    <td class="py-2 px-2 font-semibold text-ink text-[11px]">Total exibido ({{ card.cities|length }})</td>
-                    <td class="py-2 px-2 font-semibold text-ink text-[11px]">Todos os grupos</td>
-                    {% for unit in card.fleet_columns %}
-                    <td class="py-2 px-1 text-center font-mono font-bold text-ink">{{ unit.total|intcomma }}</td>
-                    {% endfor %}
-                    <td class="py-2 px-2 text-right font-mono font-bold text-ink">{{ card.fleet_display_total|intcomma }}</td>
-                  </tr>
-                </tbody>
-              </table>
-            </div>
-            {% else %}
-            <div class="text-sm text-muted py-3">Nenhuma frota encontrada neste snapshot.</div>
-            {% endif %}
+                  <td class="t">{{ row.total|intcomma }}</td>
+                </tr>
+                {% endfor %}
+                {% endfor %}
+              </tbody>
+              <tfoot>
+                <tr>
+                  <td class="l">Total</td>
+                  {% for unit in card.fleet_columns %}<td>{{ unit.total|intcomma }}</td>{% endfor %}
+                  <td class="t">{{ card.fleet_display_total|intcomma }}</td>
+                </tr>
+              </tfoot>
+            </table>
           </div>
-        </div>
+          {% else %}
+          <div class="gm-empty"><i class="bi bi-water"></i> Nenhuma frota neste snapshot</div>
+          {% endif %}
+        </section>
       </div>
       {% else %}
-      <div class="text-center py-6 text-sm text-muted">
-        <i class="bi bi-shield text-lg block mb-2"></i>
-        Nenhum dado militar disponível.
-        <p class="text-xs mt-1">Os dados militares serão coletados junto com o Check Status.</p>
+      <div class="gm-empty">
+        <i class="bi bi-shield"></i> Nenhum dado militar ainda; chega com o próximo Verificar Status
       </div>
       {% endif %}
     </div>
@@ -968,73 +891,78 @@
     {# ══ TAB: Buildings ══ #}
     <div x-show="tab==='buildings'" x-transition>
       {% if card.cities %}
-      <div class="space-y-3">
+      {# finding a building: the ones that match get a ring, the rest fade, the cities without it step aside #}
+      <div class="gm-tab" x-data="{ q: '', names: [], root: null,
+             n(s) { return (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim(); },
+             hit(name) { return !!this.n(this.q) && this.n(name).includes(this.n(this.q)); },
+             has(el) { return [...el.querySelectorAll('[data-b]')].some((b) => this.hit(b.dataset.b)); },
+             found() { const n = [...this.root.querySelectorAll('.gm-bcity')].filter((s) => s.dataset.cityOut !== '1' && this.has(s)).length;
+                       return n ? 'em ' + n + (n === 1 ? ' cidade' : ' cidades') : ''; } }"
+           x-init="root = $el; names = [...new Set([...$el.querySelectorAll('[data-b]')].map((b) => b.dataset.b))].sort((a, b) => a.localeCompare(b))">
+        <div class="gm-find">
+          <span class="gm-found" x-show="n(q) && found()" x-text="found()"></span>
+          <label class="gm-search"><i class="bi bi-search"></i>
+            <input type="search" x-model="q" list="gm-bl-{{ card.game_account_id }}" placeholder="Buscar prédio" aria-label="Buscar prédio nesta conta" @keydown.escape="q = ''">
+          </label>
+          <datalist id="gm-bl-{{ card.game_account_id }}"><template x-for="b in names" :key="b"><option :value="b"></option></template></datalist>
+        </div>
+        {# nothing found: say so, or the tab looks like a closed card #}
+        <div class="gm-empty" x-show="n(q) && !found()" x-cloak>
+          <i class="bi bi-search"></i> <span>Nenhum prédio com "<span x-text="q"></span>" nesta conta</span>
+          <button type="button" class="gm-btn" @click="q = ''">Limpar</button>
+        </div>
         {% for city in card.cities %}
         {% if city.buildings %}
-        <div data-city-name="{{ city.name }}">
-          <div class="flex items-center gap-1.5 mb-1.5">
-            {% with city.produced_tradegood|default:city.tradegood|tradegood_icon as tg_icon %}
-            {% if tg_icon %}
-            <img src="{% static tg_icon %}" class="w-4 h-4">
-            {% else %}
-            <i class="bi bi-geo-alt-fill text-sea text-xs"></i>
-            {% endif %}
-            {% endwith %}
-            <span class="font-semibold text-ink text-xs ik-pv">{{ city.name|default:"Cidade" }}</span>
-            <a href="{% url 'game:construction' %}?reorder={{ card.game_account_id }}:{{ city.id }}"
-               class="ml-1 inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold transition-colors hover:bg-[rgba(79,134,185,0.12)]"
-               style="border-color: rgba(79,134,185,0.4); color: var(--ik-sea);"
-               title="Reorganizar edifícios desta cidade (arrastar e soltar)"><i class="bi bi-arrows-move"></i> Reorganizar</a>
-            <button type="button"
-               class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[10px] font-semibold"
-               style="border-color: rgba(187,81,67,0.45); color: var(--ik-bad);"
-               title="Demolir edifícios desta conta (Ações do Jogo, com confirmações)"
-               hx-get="{% url 'jobs:job-form' %}?ga={{ card.game_account_id }}&action=1303"
-               hx-target="#job-modal-body" hx-swap="innerHTML" hx-push-url="false"
-               onclick="this.dispatchEvent(new CustomEvent('open-modal-jobcreate', {bubbles: true}));"><i class="bi bi-trash3"></i> Demolir</button>
+        <section class="gm-bcity" data-city-name="{{ city.name }}" :class="n(q) && !has($el) && 'gm-miss'">
+          {# one strip per city: name and resource on the left, its tools on the right #}
+          <div class="gm-bhead">
+            <div class="gm-bname">
+              {% with city.produced_tradegood|default:city.tradegood|tradegood_icon as tg_icon %}
+              {% if tg_icon %}<img src="{% static tg_icon %}" alt="" class="w-4 h-4">{% else %}<i class="bi bi-geo-alt-fill text-sea text-xs"></i>{% endif %}
+              {% endwith %}
+              <span class="gm-city ik-pv">{{ city.name|default:"Cidade" }}</span>
+              {% if city.x and city.y %}<span class="gm-xy ik-pv">[{{ city.x }}:{{ city.y }}]</span>{% endif %}
+              {% if city.upgrading_count %}<span class="gm-busy"><i class="bi bi-hammer"></i> {{ city.upgrading_count }} em obra</span>{% endif %}
+            </div>
+            <div class="gm-bact">
+              <a href="{% url 'game:construction' %}?reorder={{ card.game_account_id }}:{{ city.id }}" class="gm-btn"
+                 title="Reorganizar edifícios desta cidade (arrastar e soltar)"><i class="bi bi-arrows-move"></i> Reorganizar</a>
+              <button type="button" class="gm-btn bad"
+                 title="Demolir edifícios desta conta (Ações do Jogo, com confirmações)"
+                 hx-get="{% url 'jobs:job-form' %}?ga={{ card.game_account_id }}&action=1303"
+                 hx-target="#job-modal-body" hx-swap="innerHTML" hx-push-url="false"
+                 onclick="this.dispatchEvent(new CustomEvent('open-modal-jobcreate', {bubbles: true}));"><i class="bi bi-trash3"></i> Demolir</button>
+            </div>
           </div>
-          <div class="flex flex-wrap gap-1">
+          {# buildings as tiles of one size: the level in a seal on the corner; one under construction in amber, with the time left #}
+          <div class="gm-bgrid">
             {% for bld in city.buildings %}
             {% if bld.building and bld.building != "empty" %}
-            <div class="inline-flex items-center gap-0.5 px-1 py-0.5 rounded
-                         {% if bld.is_upgrading %}bg-amber-50 text-amber-700 ring-1 ring-amber-200{% else %}bg-gray-50 text-gray-500{% endif %}"
-                 title="{{ bld.building|building_name }} Lv.{{ bld.level }}{% if bld.is_upgrading %} (em construção{% if bld.construction_remaining_human %} · {{ bld.construction_remaining_human }}{% endif %}){% endif %}">
+            <div class="gm-b{% if bld.is_upgrading %} up{% endif %}" data-b="{{ bld.building|building_name }}"
+                 :class="n(q) && (hit($el.dataset.b) ? 'hit' : 'dim')"
+                 title="{{ bld.building|building_name }} · nível {{ bld.level }}{% if bld.is_upgrading %} (em construção{% if bld.construction_remaining_human %} · {{ bld.construction_remaining_human }}{% endif %}){% endif %}">
               {% with bld.building|building_icon as icon_path %}
-              {% if icon_path %}
-              <img src="{% static icon_path %}" class="w-10 h-9">
-              {% else %}
-              <i class="bi {{ bld.building|building_bi_icon }} text-[12px]"></i>
-              {% endif %}
+              {% if icon_path %}<img src="{% static icon_path %}" alt="{{ bld.building|building_name }}">{% else %}<i class="bi {{ bld.building|building_bi_icon }}"></i>{% endif %}
               {% endwith %}
-              <span class="text-[10px] font-bold leading-none">{{ bld.level }}</span>
-              {% if bld.is_upgrading %}
-              <i class="bi bi-arrow-up-circle-fill text-amber-500 text-[10px]"></i>
-              {% if bld.construction_remaining_human %}
-              <span class="text-[10px] font-semibold leading-none">{{ bld.construction_remaining_human }}</span>
-              {% endif %}
-              {% endif %}
+              <span class="gm-lv">{{ bld.level }}</span>
+              {% if bld.is_upgrading %}<span class="gm-eta"><i class="bi bi-arrow-up"></i>{% if bld.construction_remaining_human %} {{ bld.construction_remaining_human }}{% endif %}</span>{% endif %}
             </div>
             {% endif %}
             {% endfor %}
             {# N-144: raise one of these, or build a new one, straight into the construction plan #}
-            <button type="button" class="relative inline-flex items-center rounded px-1 py-0.5 transition-all hover:-translate-y-px hover:shadow-sm"
-                    style="border: 1px dashed rgba(79,134,185,0.55); background: rgba(79,134,185,0.06);"
-                    title="Construção rápida nesta cidade"
+            <button type="button" class="gm-b gm-add" title="Construção rápida nesta cidade" :class="n(q) && 'dim'"
                     @click="$dispatch('quick-build', {ga: '{{ card.game_account_id }}', gaName: '{{ card.player_name|default:card.account.label|escapejs }}', city: JSON.parse($el.nextElementSibling.textContent)})">
-              <img src="{% static 'game/city/b/baustelle_statisch.png' %}" alt="Construir" class="w-10 h-9 object-contain">
-              <span class="absolute -right-1 -top-1 flex h-4 w-4 items-center justify-center rounded-full text-[10px] font-bold text-white shadow"
-                    style="background: var(--ik-sea);"><i class="bi bi-plus"></i></span>
+              <img src="{% static 'game/city/b/baustelle_statisch.png' %}" alt="Construir">
+              <span class="gm-lv"><i class="bi bi-plus"></i></span>
             </button>
             {{ city.quick_build|json_script }}
           </div>
-        </div>
+        </section>
         {% endif %}
         {% endfor %}
       </div>
       {% else %}
-      <div class="text-center py-6 text-sm text-muted">
-        Nenhum dado de construção disponível.
-      </div>
+      <div class="gm-empty"><i class="bi bi-building"></i> Nenhum dado de construção ainda</div>
       {% endif %}
     </div>
 
@@ -1064,6 +992,7 @@
 
 {% include "accounts/partials/avatar_picker.html" %}
 {% include "game/partials/card_customizer.html" %}
+{% include "game/partials/card_tabs_style.html" %}
 {% include "game/_quick_build.html" %}
 
 {{ kpi_history|json_script:"game-dashboard-history" }}
