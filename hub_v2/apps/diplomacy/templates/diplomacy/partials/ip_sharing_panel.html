@@ -10,7 +10,7 @@
     {% if sharing_waiting %}<h2>Seus acordos aparecerão aqui</h2><p>Estamos aguardando uma leitura atual das contas.<br>Você acompanha o andamento logo abaixo.</p>{% else %}<h2>Nenhum acordo encontrado</h2><p>As consultas atuais não encontraram acordos entre os jogadores.<br>Conexões que merecem revisão aparecem separadamente.</p>{% endif %}
   </div>
   {% endfor %}
-  <div class="ip-share-no-match" x-cloak x-show="hasRecords && visibleCount()===0"><i class="bi bi-search"></i><h2>Nenhum resultado neste filtro</h2><p>Tente outro jogador ou selecione Todos.</p><button type="button" @click="tab='all';search=''">Limpar filtros</button></div>
+  <div class="ip-share-no-match" x-cloak x-show="hasRecords && visibleCount()===0"><i class="bi bi-search"></i><h2>Nenhum resultado neste filtro</h2><p>Tente outro jogador ou selecione Todos.</p><button type="button" class="btn btn-secondary btn-sm" @click="tab='all';search=''">Limpar filtros</button></div>
 </div>
 {% if sharing_waiting %}
 <details class="ip-share-details" {% if not sharing_rows %}open{% endif %}>

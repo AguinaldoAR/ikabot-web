@@ -13,6 +13,8 @@
   <!-- Styles -->
   <link rel="stylesheet" href="{% static 'css/output.css' %}">
   <link rel="stylesheet" href="{% static 'vendor/bootstrap-icons.min.css' %}">
+  {# N-280: page styles the menu navigation needs before the page arrives (see the scripts at the end) #}
+  <link rel="stylesheet" href="{% static 'css/ip-sharing.css' %}?v={{ HUB_VERSION }}">
   {# N-137: a colour band across the top of a rounded card follows the card's rounded corners #}
   <style>.ik-top-band { border-top-left-radius: inherit; border-top-right-radius: inherit; }</style>
   {% include "components/chrome_style.html" %}
@@ -70,6 +72,8 @@
   <script src="{% static 'js/game-dashboard-charts.js' %}"></script>
   <script src="{% static 'js/game-dashboard-core.js' %}"></script>
   <script src="{% static 'js/game-card-style.js' %}"></script>
+  {# N-280: same reason for the Partilha de IP component (ipSharingPanel) #}
+  <script src="{% static 'js/ip-sharing.js' %}?v={{ HUB_VERSION }}"></script>
   {% block extra_js %}{% endblock %}
 
   {% if user.is_authenticated %}

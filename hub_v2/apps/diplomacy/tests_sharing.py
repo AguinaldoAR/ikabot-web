@@ -172,6 +172,17 @@ class IPSharingTests(TestCase):
         self.assertIn(response.status_code, [403,302])
         queue.assert_not_called()
 
+    def test_page_component_ships_with_the_layout_not_the_swapped_content(self):
+        # N-280: a script inside the content arrives after Alpine starts on menu navigation (hx-boost)
+        user = get_user_model().objects.create_user("sharing-layout", password="x", is_superuser=True)
+        self.client.force_login(user)
+        page = self.client.get("/diplomacy/").content.decode()
+        self.assertIn("js/ip-sharing.js", page)
+        self.assertIn("css/ip-sharing.css", page)
+        boosted = self.client.get("/diplomacy/ip-sharing/", HTTP_HX_REQUEST="true", HTTP_HX_BOOSTED="true")
+        self.assertContains(boosted, 'x-data="ipSharingPanel()"')
+        self.assertNotContains(boosted, "js/ip-sharing.js")
+
     def test_dynamic_verification_reports_legacy_agent_instead_of_silently_doing_nothing(self):
         user = get_user_model().objects.create_user("sharing-owner", password="x", is_superuser=True)
         self.client.force_login(user)
