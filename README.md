@@ -200,5 +200,9 @@ Collective (licença MIT); as partes vindas dele e os demais componentes de terc
 licenças deles (veja [NOTICE](NOTICE)). O uso de automação no Ikariam é de responsabilidade de
 cada jogador, conforme as regras do jogo.
 
+Para contribuir, veja o [CONTRIBUTING.md](CONTRIBUTING.md) (todo pull request aceita o Acordo de
+Contribuição). Para avisar uma falha de segurança, siga o [SECURITY.md](SECURITY.md), nunca uma
+issue pública.
+
 *License: PolyForm Noncommercial 1.0.0 — free for personal and other noncommercial use,
 including changes; no commercial use or resale. Third-party parts keep their own licenses.*
