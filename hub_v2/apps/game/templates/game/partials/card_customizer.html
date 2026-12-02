@@ -8,9 +8,13 @@
   .game-card.gc-card:hover, .game-card.gc-card:focus-within { z-index: 20; }
   .game-card.gc-card > .gc-bg, .game-card.gc-card > .gc-tex, .game-card.gc-card > .gc-fx {
     position: absolute; left: 0; right: 0; top: 0; height: var(--gc-band); pointer-events: none; z-index: 0; overflow: hidden;
-    border-top-left-radius: inherit; border-top-right-radius: inherit;
-    -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 76px), rgba(0,0,0,.4) calc(100% - 36px), transparent);
-            mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 76px), rgba(0,0,0,.4) calc(100% - 36px), transparent); }
+    border-top-left-radius: var(--gc-rl, 0); border-top-right-radius: var(--gc-rr, 0);
+    -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 160px), rgba(0,0,0,.62) calc(100% - 105px), rgba(0,0,0,.26) calc(100% - 50px), transparent);
+            mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 160px), rgba(0,0,0,.62) calc(100% - 105px), rgba(0,0,0,.26) calc(100% - 50px), transparent); }
+  /* a dark image lightens sooner, so the resource rows under the fade stay on light paper */
+  .game-card.gc-card.gc-dark > .gc-bg, .game-card.gc-card.gc-dark > .gc-tex, .game-card.gc-card.gc-dark > .gc-fx {
+    -webkit-mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 160px), rgba(0,0,0,.4) calc(100% - 112px), rgba(0,0,0,.12) calc(100% - 56px), transparent);
+            mask-image: linear-gradient(to bottom, #000 0, #000 calc(100% - 160px), rgba(0,0,0,.4) calc(100% - 112px), rgba(0,0,0,.12) calc(100% - 56px), transparent); }
   /* a soft veil on the left of the image, under the name: no box, the text reads on the image itself */
   .game-card.gc-card.gc-imaged > .gc-bg::after { content: ""; position: absolute; inset: 0;
     background: linear-gradient(90deg, rgba(255,251,242,.78) 0, rgba(255,251,242,.5) 24%, rgba(255,251,242,0) 52%); }
@@ -24,8 +28,9 @@
   /* nothing clips the card now, so on a phone the header wraps instead of going past the card's edge */
   .game-card .gc-head { flex-wrap: wrap; row-gap: 8px; column-gap: 16px; }
   .game-card .gc-head > div:first-child { min-width: 0; flex: 1 1 auto; gap: 12px; }
-  .game-card .gc-head > div:last-child { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; gap: 12px; }
-  .game-card .gc-head > div:last-child > div:not(.gc-stats) { gap: 6px; }
+  .game-card .gc-head > div:last-child { margin-left: auto; flex-wrap: wrap; justify-content: flex-end; gap: 8px; }
+  .game-card .gc-head > div:last-child > div:not(.gc-stats) { gap: 8px; }
+  .game-card .gc-head > div:last-child > [data-gc-ind="updated"] { margin: 0 4px; }
   .game-card.gc-imaged .gc-head { padding-top: 4px; }
   /* the tabs sit where the image fades: on an image the inactive ones get the same light pill as the indicators */
   .game-card.gc-imaged .gc-tabs { gap: 6px; }
@@ -36,7 +41,7 @@
   [data-gc-off] { display: none !important; }
 
   /* contrast: on a dark band the header text turns light; the indicators sit on a light pill (the game's icons read) */
-  .game-card.gc-imaged .gc-stats { background: rgba(255,253,248,.9); border-radius: 9999px; height: 30px; padding: 0 14px; box-shadow: 0 2px 10px rgba(30,20,8,.18); color: var(--ik-ink);
+  .game-card.gc-imaged .gc-stats { background: rgba(255,253,248,.9); border-radius: 9999px; height: 26px; padding: 0 12px; box-shadow: 0 2px 10px rgba(30,20,8,.18); color: var(--ik-ink);
     -webkit-backdrop-filter: blur(6px); backdrop-filter: blur(6px); }
   .game-card.gc-dark .gc-head h3, .game-card.gc-dark .gc-head > div:first-child p, .game-card.gc-dark .gc-head > div:first-child .text-muted,
   .game-card.gc-dark .gc-head > div:last-child > .text-muted, .game-card.gc-dark .gc-head > div:last-child > i { color: #fbf4e6 !important; text-shadow: 0 1px 3px rgba(0,0,0,.65); }
@@ -47,7 +52,13 @@
   .game-card.gc-imaged .gc-head .gc-handle { color: inherit; }
   .game-card.gc-dark .gc-head .gc-handle { color: #fbf4e6; }
 
-  .gc-tag { display: inline-flex; align-items: center; border-radius: 9999px; padding: 1px 8px; font-size: 10px; font-weight: 700; color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+  .gc-tag { display: inline-flex; align-items: center; flex-shrink: 0; height: 18px; border-radius: 9999px; padding: 0 9px; font-size: 10px; font-weight: 700;
+    line-height: 1; letter-spacing: .02em; white-space: nowrap; color: #fff; box-shadow: 0 1px 4px rgba(0,0,0,.2); }
+  /* the name line: the name gives way first (cut with "…"), the tag and badges keep their size beside it */
+  .game-card .gc-title > div:first-child { column-gap: 8px; row-gap: 4px; }
+  @media (min-width: 640px) { .game-card .gc-title > div:first-child { flex-wrap: nowrap; } }
+  .game-card .gc-title h3 { min-width: 0; flex: 0 1 auto; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .game-card .gc-title > p { margin-top: 3px; }
   .gc-handle { cursor: grab; color: var(--ik-muted); padding: 4px 2px; touch-action: none; }
   .gc-handle:active { cursor: grabbing; }
   .game-card.gc-dragging { opacity: .45; }

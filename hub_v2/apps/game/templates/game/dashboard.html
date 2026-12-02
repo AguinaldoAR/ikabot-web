@@ -200,7 +200,7 @@
         </button>
         <div class="gc-title" style="min-width:0;overflow-wrap:anywhere;">
           <div class="flex flex-wrap items-center gap-2">
-            <h3 class="text-sm font-semibold text-ink ik-pv" data-gc="name" data-default="{{ card.player_name|default:card.account.label }}">{{ card.pref.display_name|default:card.player_name|default:card.account.label }}</h3>
+            <h3 class="text-sm font-semibold text-ink ik-pv" data-gc="name" data-default="{{ card.player_name|default:card.account.label }}" title="{{ card.pref.display_name|default:card.player_name|default:card.account.label }}">{{ card.pref.display_name|default:card.player_name|default:card.account.label }}</h3>
             {% if card.ip_sharing_names %}<a @click.stop href="{% url 'diplomacy:ip-sharing' %}" class="ik-pv" style="font-size:13px;color:var(--ik-muted);" aria-label="Partilha de IP" title="Partilha de IP confirmada com {{ card.ip_sharing_names|join:', ' }}"><i class="bi bi-link-45deg"></i></a>{% endif %}
             {% if card.ip_sharing_warning %}<a @click.stop href="{% url 'diplomacy:ip-sharing' %}" style="font-size:12px;color:var(--ik-gold-dark);" aria-label="Revisar partilha de IP" title="IP de saída em comum confirmado, sem acordo na última consulta"><i class="bi bi-link-45deg"></i></a>{% endif %}
             <span class="gc-tag" data-gc="tag" {% if not card.pref.tag %}hidden{% endif %} style="background: {{ card.pref.accent|default:'var(--ik-sea)' }};">{{ card.pref.tag }}</span>

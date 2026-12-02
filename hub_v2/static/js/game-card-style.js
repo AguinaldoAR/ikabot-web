@@ -124,8 +124,8 @@
     return el;
   }
 
-  /* the image band: the whole header, then a soft fade that ends by the tabs (BAND_FADE px below the header) */
-  const BAND_FADE = 60;
+  /* the image band: the whole header, then a long soft fade over the tabs and into the resources (BAND_FADE px below the header) */
+  const BAND_FADE = 150;
   const watched = new WeakSet();
   const resizer = window.ResizeObserver ? new ResizeObserver((entries) => entries.forEach((e) => {
     const card = e.target.closest('.game-card');
@@ -135,6 +135,12 @@
     const head = card.querySelector('.gc-head');
     if (!head) return;
     card.style.setProperty('--gc-band', `${head.offsetTop + head.offsetHeight + BAND_FADE}px`);
+    // the band sits inside the card's border: its corners take the inner radius (the accent border on the left is wider)
+    const cs = getComputedStyle(card);
+    const r = parseFloat(cs.borderTopLeftRadius) || 0;
+    const bl = parseFloat(cs.borderLeftWidth) || 0, br = parseFloat(cs.borderRightWidth) || 0, bt = parseFloat(cs.borderTopWidth) || 0;
+    card.style.setProperty('--gc-rl', `${Math.max(0, r - bl)}px ${Math.max(0, r - bt)}px`);
+    card.style.setProperty('--gc-rr', `${Math.max(0, r - br)}px ${Math.max(0, r - bt)}px`);
     if (resizer && !watched.has(head)) { watched.add(head); resizer.observe(head); }
   }
 
@@ -190,7 +196,7 @@
 
     // what the header shows
     const name = card.querySelector('[data-gc="name"]');
-    if (name) name.textContent = s.display_name || name.dataset.default || '';
+    if (name) name.textContent = name.title = s.display_name || name.dataset.default || '';
     const player = card.querySelector('[data-gc="player"]');
     if (player) player.hidden = !s.display_name;
     const tag = card.querySelector('[data-gc="tag"]');
