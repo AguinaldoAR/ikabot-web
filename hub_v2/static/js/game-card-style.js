@@ -124,6 +124,20 @@
     return el;
   }
 
+  /* the image band: the whole header, then a soft fade that ends by the tabs (BAND_FADE px below the header) */
+  const BAND_FADE = 60;
+  const watched = new WeakSet();
+  const resizer = window.ResizeObserver ? new ResizeObserver((entries) => entries.forEach((e) => {
+    const card = e.target.closest('.game-card');
+    if (card) band(card);
+  })) : null;
+  function band(card) {
+    const head = card.querySelector('.gc-head');
+    if (!head) return;
+    card.style.setProperty('--gc-band', `${head.offsetTop + head.offsetHeight + BAND_FADE}px`);
+    if (resizer && !watched.has(head)) { watched.add(head); resizer.observe(head); }
+  }
+
   function themeImage(s) {
     const t = (ui().themes || {})[s.theme];
     return t && t.image_url ? t.image_url : '';
@@ -137,8 +151,7 @@
     card.style.setProperty('--gc-accent', s.accent || '#c9a227');
     card.classList.toggle('gc-accented', !!s.accent && !card.classList.contains('under-attack') && card.dataset.alert !== '1');
 
-    const head = card.querySelector('.gc-head');
-    if (head) card.style.setProperty('--gc-band', `${head.offsetHeight + 22}px`);
+    band(card);
 
     const bg = layer(card, 'gc-bg');
     const tex = layer(card, 'gc-tex');
@@ -292,10 +305,7 @@
   if (document.readyState === 'loading') document.addEventListener('DOMContentLoaded', init);
   else init();
   document.addEventListener('htmx:afterSettle', init);
-  window.addEventListener('resize', () => document.querySelectorAll('.game-card.gc-card').forEach((card) => {
-    const head = card.querySelector('.gc-head');
-    if (head) card.style.setProperty('--gc-band', `${head.offsetHeight + 22}px`);
-  }));
+  window.addEventListener('resize', () => document.querySelectorAll('.game-card.gc-card').forEach(band));
 })();
 
 /* N-274: the panel that edits one card (Conta / Estilo), opened by the gear on the card */
