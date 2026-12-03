@@ -86,10 +86,30 @@ def free_fast_until(inputs: dict[str, Any], donation_type: str) -> int:
         return 0
 
 
-def free_fast(project_state: dict[str, Any], fast_until: int) -> bool:
+FREE_SEEN_KEY = "free_left_seen"   # N-288: last free balance read, kept in the job for the cycles the game hides it
+
+
+def free_left(project_state: dict[str, Any], inputs: dict[str, Any] | None = None, *, given_from_free: int = 0,
+              before: dict[str, Any] | None = None) -> int | None:
+    """N-288: the free balance still left. The island window hides it while the level is upgrading, so then it is
+    what was there before this donation minus what it took, or the last one this job read. None = never seen."""
+    read = max(0, int(project_state.get("free_remaining") or 0))
+    if read > 0 or not project_state.get("is_upgrading"):
+        return read
+    if before is not None and not before.get("is_upgrading"):
+        return max(0, int(before.get("free_remaining") or 0) - max(0, int(given_from_free or 0)))
+    seen = (inputs or {}).get(FREE_SEEN_KEY)
+    try:
+        return max(0, int(seen)) if seen not in (None, "") else None
+    except (TypeError, ValueError):
+        return None
+
+
+def free_fast(project_state: dict[str, Any], fast_until: int, free: int | None = None) -> bool:
     """N-283/N-288: the free balance drives this destination -- there is balance left and the level it reaches is
-    up to the one chosen in the job."""
-    if fast_until <= 0 or int(project_state.get("free_remaining") or 0) <= 0:
+    up to the one chosen in the job. ``free`` overrides the balance read from the window (see free_left)."""
+    balance = int(project_state.get("free_remaining") or 0) if free is None else int(free)
+    if fast_until <= 0 or balance <= 0:
         return False
     reaching = int(project_state.get("next_level") or 0) or int(project_state.get("level") or 0) + 1
     return reaching <= fast_until

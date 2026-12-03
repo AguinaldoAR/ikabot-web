@@ -218,6 +218,40 @@ class FreeBalanceTests(unittest.TestCase):
                                          extra={"free_until_sawmill": 20})
         self.assertTrue(3_600 + 80 <= result.reschedule_seconds <= 3_600 + 90 + 1_800, result.reschedule_seconds)
 
+    def test_a_level_completed_when_the_window_hides_the_balance_still_wakes_at_the_end(self):
+        # the game hides the free balance while the level upgrades: the balance left is the one before minus the gift
+        after = {"remaining": 0, "is_upgrading": True, "island_id": "77", "free_remaining": 0, "level": 10, "next_level": 0,
+                 "finish_at_ts": int(time.time()) + 3_600}
+        _runner, result = self.run_cycle(donation_type="wood", free=800_000, stock=0, state_after=after,
+                                         extra={"free_until_sawmill": 20})
+        self.assertTrue(3_600 + 80 <= result.reschedule_seconds <= 3_600 + 90 + 1_800, result.reschedule_seconds)
+        self.assertEqual(result.reschedule_inputs["free_left_seen"], 500_000)
+        self.assertEqual(result.data["free_left"], 500_000)
+
+    def run_deferred(self, extra):
+        runner = DonateLoopRunner.__new__(DonateLoopRunner)
+        runner.log = MagicMock()
+        runner.resolve_credentials = MagicMock(return_value={"email": "test"})
+        runner.get_or_login_game_client = MagicMock()
+        runner._schedule_modify_restore = MagicMock(return_value="")
+        upgrading = {"remaining": 0, "is_upgrading": True, "island_id": "77", "free_remaining": 0, "level": 12, "next_level": 0,
+                     "finish_at_ts": int(time.time()) + 7_200, "countdown_text": "2h", "seconds_until_finish": 7_200}
+        job = {"job_id": "j", "account_id": "a", "game_account_id": None, "inputs": {
+            "city_id": "123", "donation_type": "wood", "donation_method": 2, "method_value": 25, "random_wait_minutes": 0,
+            "free_until_sawmill": 20, **extra}}
+        with patch("runners.donate_loop.fetch_donation_project_state", return_value=upgrading):
+            return runner.execute(job)
+
+    def test_an_island_already_upgrading_uses_the_balance_the_job_last_saw(self):
+        result = self.run_deferred({"free_left_seen": 4_000_000})
+        self.assertTrue(7_200 + 80 <= result.reschedule_seconds <= 7_200 + 90 + 1_800, result.reschedule_seconds)
+        self.assertEqual(result.reschedule_inputs["free_left_seen"], 4_000_000)
+
+    def test_an_island_already_upgrading_without_a_seen_balance_keeps_the_job_rule(self):
+        # accounts without a free balance (or never seen) are not woken early
+        self.assertEqual(self.run_deferred({}).reschedule_seconds, 86_400)
+        self.assertEqual(self.run_deferred({"free_left_seen": 0}).reschedule_seconds, 86_400)
+
 
 if __name__ == "__main__":
     unittest.main()

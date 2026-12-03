@@ -14,7 +14,9 @@ from services.donation_automation import (
     NO_STOCK_RETRY_SECONDS,
     RETRY_BUFFER_SECONDS,
     build_modify_production_inputs,
+    FREE_SEEN_KEY,
     free_fast,
+    free_left,
     free_fast_until,
     free_wake_delay,
     is_quantity_refused,
@@ -136,13 +138,14 @@ class DonateLoopRunner(BaseRunner):
                 )
                 if scheduled_job_id:
                     next_inputs["modify_restore_finish_at_ts"] = int(before.get("finish_at_ts") or 0)
-                next_delay = free_wake_delay(base_delay, before, free_fast(before, fast_until))
+                free_now = free_left(before, inputs)
+                next_delay = free_wake_delay(base_delay, before, free_fast(before, fast_until, free_now))
                 self.log(
                     jid,
                     "info",
                     (
                         f"Ciclo adiado: {target_label} em progresso | countdown={before['countdown_text'] or before['seconds_until_finish']} "
-                        f"| proximo_em={next_delay}s"
+                        f"| saldo_gratis={'-' if free_now is None else f'{free_now:,}'} | proximo_em={next_delay}s"
                     ),
                 )
                 return RunnerResult(
@@ -178,7 +181,7 @@ class DonateLoopRunner(BaseRunner):
             # chosen in the job only the balance is given, completing each level at once; above it, or once the
             # balance is over, the job's own rule goes on.
             free_balance = max(0, int(before.get("free_remaining") or 0))
-            fast = free_fast(before, fast_until)
+            fast = free_fast(before, fast_until, free_balance)
             donation_amount, next_carry_over, from_free = plan_with_free_balance(
                 planned=planned_amount, remaining=before["remaining"], stock=stock, reserved=reserved,
                 cycle_amount=computed_amount, free=free_balance, fast=fast,
@@ -198,7 +201,7 @@ class DonateLoopRunner(BaseRunner):
                 return RunnerResult(
                     success=True,
                     reschedule_seconds=next_delay,
-                    reschedule_inputs=self._next_inputs(inputs, next_carry_over),
+                    reschedule_inputs={**self._next_inputs(inputs, next_carry_over), FREE_SEEN_KEY: free_balance},
                     data={
                         "city_id": city_id,
                         "city_name": city_name,
@@ -265,8 +268,10 @@ class DonateLoopRunner(BaseRunner):
                     },
                 )
 
-            next_delay = free_wake_delay(base_delay, after, free_fast(after, fast_until))
+            free_after = free_left(after, inputs, given_from_free=from_free, before=before) or 0
+            next_delay = free_wake_delay(base_delay, after, free_fast(after, fast_until, free_after))
             next_inputs = self._next_inputs(inputs, next_carry_over)
+            next_inputs[FREE_SEEN_KEY] = free_after
             if scheduled_job_id:
                 next_inputs["modify_restore_finish_at_ts"] = int(after.get("finish_at_ts") or 0)
             if ga_id:
@@ -277,7 +282,7 @@ class DonateLoopRunner(BaseRunner):
                 "info",
                 (
                     f"Ciclo concluido: cidade={city_name} | destino={target_label} | doado={donation_amount:,} "
-                    f"| do_saldo_gratis={from_free:,} | saldo_gratis_restante={max(0, int(after.get('free_remaining') or 0)):,} "
+                    f"| do_saldo_gratis={from_free:,} | saldo_gratis_restante={free_after:,} "
                     f"| falta_agora={after['remaining']:,} | carry_over={next_carry_over:,} | proximo_em={next_delay}s"
                 ),
             )
@@ -298,7 +303,7 @@ class DonateLoopRunner(BaseRunner):
                     "finish_at_ts": after["finish_at_ts"],
                     "modify_job_id": scheduled_job_id,
                     "free_used": from_free,
-                    "free_left": max(0, int(after.get("free_remaining") or 0)),
+                    "free_left": free_after,
                 },
             )
         except Exception as exc:
