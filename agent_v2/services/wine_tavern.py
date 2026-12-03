@@ -113,6 +113,9 @@ def parse_tavern_state(tavern_html: str) -> TavernState:
     action_match = re.search(r'actionRequest:\s*\\"([^\\"]+)\\"', tavern_html)
     if not action_match:
         action_match = re.search(r'actionRequest:\s*"([^"]+)"', tavern_html)
+    if not action_match:
+        # N-289: the ajax window brings the token only in the global data: "actionRequest":"..."
+        action_match = re.search(r'"actionRequest"\s*:\s*"(\w+)"', tavern_html)
     if action_match:
         action_request = str(action_match.group(1))
 
@@ -151,6 +154,11 @@ def parse_tavern_state(tavern_html: str) -> TavernState:
 
 
 def open_tavern_page(client, city_id: int | str, position: int) -> TavernState:
+    """The tavern window, asked the way the game itself asks when the tavern is clicked (ajax=1).
+
+    N-289: without ajax=1 some accounts get the whole city page with an empty tavern window (no wine options, no
+    form), seen in the game on Pantera Neg7018; the ajax window always brings options, slider and form.
+    """
     city_id = str(city_id)
     html = client.session.get(
         client._server_url,
@@ -161,6 +169,7 @@ def open_tavern_page(client, city_id: int | str, position: int) -> TavernState:
             "currentCityId": city_id,
             "backgroundView": "city",
             "actionRequest": client._action_request,
+            "ajax": "1",
         },
         timeout=30,
     ).text
@@ -168,6 +177,18 @@ def open_tavern_page(client, city_id: int | str, position: int) -> TavernState:
     if state.action_request:
         client._action_request = state.action_request
     return state
+
+
+def tavern_unreadable_reason(state: TavernState) -> str:
+    """N-289: why a tavern window cannot be used, for the job log."""
+    html = state.raw_html or ""
+    if state.max_amount <= 0:
+        if "wineAssignForm" not in html:
+            return "a janela da taverna veio sem o formulário de vinho"
+        return "a janela da taverna veio sem as opções de vinho"
+    if not state.action_request:
+        return "a janela da taverna veio sem o código de sessão (actionRequest)"
+    return ""
 
 
 def set_tavern_service(client, *, city_id: int | str, position: int, desired_amount: int) -> dict[str, Any]:

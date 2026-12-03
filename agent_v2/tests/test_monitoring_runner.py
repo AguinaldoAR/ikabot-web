@@ -52,6 +52,7 @@ def _load_monitoring_module():
     wine_tavern.find_tavern_position = lambda *_args, **_kwargs: None
     wine_tavern.find_townhall_position = lambda *_args, **_kwargs: None
     wine_tavern.open_tavern_page = lambda *_args, **_kwargs: None
+    wine_tavern.tavern_unreadable_reason = lambda *_args, **_kwargs: ""
     wine_tavern.open_townhall_page = lambda *_args, **_kwargs: None
     wine_tavern.set_tavern_service = lambda *_args, **_kwargs: None
     services_pkg.resource_transport = resource_transport

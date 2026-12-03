@@ -25,6 +25,7 @@ from services.wine_tavern import (
     find_tavern_position,
     find_townhall_position,
     open_tavern_page,
+    tavern_unreadable_reason,
     open_townhall_page,
     set_tavern_service,
 )
@@ -858,7 +859,7 @@ class AlertWineRunner(BaseRunner):
         self.log(job_id, "debug", f"{_city_name(city)}: abrindo taverna")
         preview = open_tavern_page(client, city_id=city_id, position=tavern_position)
         if preview.max_amount <= 0 or not preview.action_request:
-            self.log(job_id, "warn", f"{_city_name(city)}: taverna sem estado utilizavel")
+            self.log(job_id, "warn", f"{_city_name(city)}: taverna sem estado utilizavel ({tavern_unreadable_reason(preview) or 'sem motivo conhecido'})")
             return None
 
         desired_amount = self._desired_tavern_amount(
