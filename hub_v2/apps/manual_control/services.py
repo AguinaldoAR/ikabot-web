@@ -171,11 +171,38 @@ class ControlRefused(Exception):
     """The request cannot be accepted; the message is for the operator."""
 
 
+def login_wait_message(game_account: GameAccount) -> str:
+    """N-290: the account's login is waiting after the Gameforge lobby refused it -- say until when and why, instead
+    of asking the agent and getting a technical refusal back."""
+    until = game_account.login_blocked_until
+    now = _now()
+    if not until or until <= now:
+        return ""
+    hours = max(1, int(game_account.login_block_backoff_hours or 1))
+    local_until = timezone.localtime(until)
+    local_refused = timezone.localtime(until - timedelta(hours=hours))
+
+    def when(moment):
+        return moment.strftime("%H:%M") if moment.date() == timezone.localtime(now).date() else moment.strftime("%d/%m %H:%M")
+
+    reason = str(game_account.login_block_reason or "")
+    said = reason.split("lobby:", 1)[1].strip().rstrip(")").strip() if "lobby:" in reason else ""
+    refusal = f"o lobby da Gameforge recusou a entrada desta conta às {when(local_refused)}"
+    refusal += f" (resposta do lobby: {said})" if said else " (erro 400)"
+    return (
+        f"Login em espera até {when(local_until)}: {refusal}. "
+        "Até lá nem a automação nem o controle manual tentam entrar; a espera aumenta a cada nova recusa."
+    )
+
+
 def request_control(game_account: GameAccount, user) -> ManualControlSession:
     if not gateway_enabled():
         raise ControlRefused("O controle manual ainda não está configurado neste hub (domínio do gateway).")
     if not game_account.active:
         raise ControlRefused("Esta conta de jogo está inativa.")
+    wait = login_wait_message(game_account)
+    if wait:
+        raise ControlRefused(wait)
     node = game_account.account.node
     if node is None:
         raise ControlRefused("A conta não está ligada a nenhum nó.")

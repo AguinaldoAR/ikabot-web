@@ -107,6 +107,26 @@ class RequestControlTests(_Base):
             services.request_control(GameAccount.objects.get(pk=self.ga.pk), self.user)
         self.assertEqual(services.control_state(self.ga.pk), "automation")
 
+    def test_a_login_waiting_after_a_lobby_refusal_says_until_when_and_why(self):
+        # N-290: refused at 15:23, one hour of wait -> no session, a message with both times and the lobby's words
+        refused_at = timezone.localtime(timezone.now()).replace(second=0, microsecond=0) - timedelta(minutes=10)
+        GameAccount.objects.filter(pk=self.ga.pk).update(
+            login_blocked_until=refused_at + timedelta(hours=1), login_block_backoff_hours=1,
+            login_block_reason="loginLink falhou: status=400 (resposta sem URL; lobby: error=account_locked)")
+        with self.assertRaises(services.ControlRefused) as ctx:
+            services.request_control(GameAccount.objects.get(pk=self.ga.pk), self.user)
+        message = str(ctx.exception)
+        self.assertIn(f"Login em espera até {(refused_at + timedelta(hours=1)).strftime('%H:%M')}", message)
+        self.assertIn(f"recusou a entrada desta conta às {refused_at.strftime('%H:%M')}", message)
+        self.assertIn("resposta do lobby: error=account_locked", message)
+        self.assertEqual(ManualControlSession.objects.count(), 0)
+
+        # an old refusal (before N-290) has no lobby words; a finished wait lets the request through
+        GameAccount.objects.filter(pk=self.ga.pk).update(login_block_reason="loginLink falhou: status=400 (resposta sem URL)")
+        self.assertIn("(erro 400)", services.login_wait_message(GameAccount.objects.get(pk=self.ga.pk)))
+        GameAccount.objects.filter(pk=self.ga.pk).update(login_blocked_until=timezone.now() - timedelta(minutes=1))
+        self.assertIsNotNone(services.request_control(GameAccount.objects.get(pk=self.ga.pk), self.user))
+
     def test_one_session_per_account(self):
         first = services.request_control(self.ga, self.user)
         self.assertEqual(first.status, "pausing")

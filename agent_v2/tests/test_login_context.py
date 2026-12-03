@@ -255,3 +255,43 @@ class HubContractTests(unittest.TestCase):
 
 if __name__ == "__main__":
     unittest.main()
+
+
+class LoginLinkRefusalTests(unittest.TestCase):
+    """N-290: a refused loginLink keeps the lobby's own words, never anything token-like."""
+
+    def _refused(self, *, status, body=None, text=""):
+        from game_client.auth.lobby import lobby_error_detail
+
+        response = MagicMock(status_code=status, text=text)
+        if body is None:
+            response.json.side_effect = ValueError("not json")
+        else:
+            response.json.return_value = body
+        return lobby_error_detail(response, None if body is None else body)
+
+    def test_the_lobby_message_is_kept(self):
+        self.assertEqual(self._refused(status=400, body={"error": "account_locked", "message": "Conta bloqueada"}),
+                         "error=account_locked; message=Conta bloqueada")
+
+    def test_token_like_values_and_plain_text_are_safe(self):
+        detail = self._refused(status=400, body={"error": "x", "token": "a" * 40})
+        self.assertEqual(detail, "error=x")
+        self.assertEqual(self._refused(status=400, body={"message": "bad " + "Z9" * 30}), "message=bad <oculto>")
+        self.assertEqual(self._refused(status=400, text="  Bad   Request "), "Bad Request")
+        self.assertEqual(self._refused(status=400, body={}), "vazia")
+
+    def test_the_refusal_still_starts_the_login_wait(self):
+        auth = LobbyAuthenticator(_Session(), _hub(dict(LEGACY_LOGIN_CONTEXT)), "UA/1.0")
+        refused = MagicMock(status_code=400, text="")
+        refused.json.return_value = {"error": "invalid_account"}
+        auth.session = MagicMock()
+        auth.session.post.return_value = refused
+        auth._get_blackbox = MagicMock(return_value="bb")
+
+        with self.assertRaises(LoginError) as ctx:
+            auth.get_login_link("lobby-token", {"id": 7, "server": {"language": "br", "number": 1}})
+
+        message = str(ctx.exception)
+        self.assertTrue(message.lower().startswith("loginlink falhou: status=400"), message)   # read by the session service
+        self.assertIn("lobby: error=invalid_account", message)

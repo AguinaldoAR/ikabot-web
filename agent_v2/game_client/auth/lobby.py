@@ -98,6 +98,25 @@ def conflict_message(resp) -> str:
     return f"Conflito no login: status=409{f' ({detail})' if detail else ''} — {CONFLICT_HINT}"
 
 
+_ERROR_KEYS = ("error", "message", "code", "reason", "detail", "title", "errors", "status")
+_SECRET_LIKE = re.compile(r"[A-Za-z0-9_\-+/=.]{32,}")
+
+
+def lobby_error_detail(resp, body=None) -> str:
+    """N-290: the lobby's own words for a refused request, short and without anything that looks like a token."""
+    if isinstance(body, dict):
+        parts = [f"{key}={str(body[key])[:120]}" for key in _ERROR_KEYS if key in body]
+        if not parts:
+            parts = ["campos=" + ",".join(sorted(str(key) for key in body)[:8]) if body else "vazia"]
+        detail = "; ".join(parts)
+    elif isinstance(body, list):
+        detail = str(body)[:160] if body else "vazia"
+    else:
+        text = re.sub(r"\s+", " ", str(getattr(resp, "text", "") or "")).strip()
+        detail = text[:160] if text else "vazia"
+    return _SECRET_LIKE.sub("<oculto>", detail)[:240]
+
+
 class LobbyAuthenticator:
     """Handles all Gameforge lobby authentication.
 
@@ -284,10 +303,15 @@ class LobbyAuthenticator:
             timeout=30,
         )
 
-        resp_json = resp.json()
-        if "url" not in resp_json:
+        try:
+            resp_json = resp.json()
+        except ValueError:
+            resp_json = None
+        if not isinstance(resp_json, dict) or "url" not in resp_json:
+            # N-290: keep what the lobby said, so a refusal carries its reason ("loginLink falhou: status=400" stays
+            # first: the session service reads it to start the login wait)
             raise LoginError(
-                f"loginLink falhou: status={resp.status_code} (resposta sem URL)"
+                f"loginLink falhou: status={resp.status_code} (resposta sem URL; lobby: {lobby_error_detail(resp, resp_json)})"
             )
 
         login_url = resp_json["url"]
