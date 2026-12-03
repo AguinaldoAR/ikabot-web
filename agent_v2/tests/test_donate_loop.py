@@ -6,7 +6,11 @@ from unittest.mock import MagicMock, patch
 from requests.exceptions import ReadTimeout
 
 from runners.donate_loop import DonateLoopRunner
-from services.donation_automation import cap_donation, free_fast_until, is_quantity_refused, plan_with_free_balance
+import time
+
+from services.donation_automation import (
+    cap_donation, free_fast_until, free_wake_delay, is_quantity_refused, plan_with_free_balance,
+)
 
 
 class CapDonationTests(unittest.TestCase):
@@ -130,9 +134,9 @@ class FreeBalanceTests(unittest.TestCase):
         # 5,000 from the cycle, the level needs 300,000, 1,000,000 free: all of it from the balance
         self.assertEqual(plan_with_free_balance(planned=5_000, remaining=300_000, stock=0, reserved=0, cycle_amount=5_000,
                                                 free=1_000_000, fast=True), (300_000, 0, 300_000))
-        # a small balance: the balance plus the cycle's own part from the warehouse
-        self.assertEqual(plan_with_free_balance(planned=5_000, remaining=300_000, stock=50_000, reserved=0, cycle_amount=5_000,
-                                                free=100_000, fast=True), (105_000, 0, 100_000))
+        # N-288: a last balance smaller than the level is given whole and alone -- the warehouse is left alone
+        self.assertEqual(plan_with_free_balance(planned=5_000, remaining=100_000, stock=50_000, reserved=0, cycle_amount=5_000,
+                                                free=80_000, fast=True), (80_000, 0, 80_000))
 
     def test_above_the_level_the_job_rule_goes_on_paid_by_the_balance(self):
         self.assertEqual(plan_with_free_balance(planned=5_000, remaining=300_000, stock=0, reserved=0, cycle_amount=5_000,
@@ -142,12 +146,16 @@ class FreeBalanceTests(unittest.TestCase):
         given, _carry, from_free = plan_with_free_balance(planned=9_000, remaining=300_000, stock=4_000, reserved=3_000,
                                                           cycle_amount=9_000, free=2_000, fast=False)
         self.assertEqual((given, from_free), (3_000, 2_000))            # 1,000 from the warehouse = 4,000 - 3,000
+        # N-288: reservations bigger than the city's wood never cut the balance
+        given, _carry, from_free = plan_with_free_balance(planned=9_000, remaining=300_000, stock=1_000, reserved=5_000,
+                                                          cycle_amount=9_000, free=8_000, fast=False)
+        self.assertEqual((given, from_free), (8_000, 8_000))
 
     def test_the_level_is_chosen_per_destination(self):
         inputs = {"free_until_sawmill": "30", "free_until_luxury": ""}
         self.assertEqual((free_fast_until(inputs, "resource"), free_fast_until(inputs, "tradegood")), (30, 0))
 
-    def run_cycle(self, *, donation_type, free, stock, state_after=None, extra=None):
+    def run_cycle(self, *, donation_type, free, stock, state_after=None, extra=None, remaining=300_000):
         runner = DonateLoopRunner.__new__(DonateLoopRunner)
         runner.log = MagicMock()
         runner.resolve_credentials = MagicMock(return_value={"email": "test"})
@@ -156,7 +164,8 @@ class FreeBalanceTests(unittest.TestCase):
         runner._compute_donation_amount = MagicMock(return_value=5_000)
         runner._fetch_city_resources = MagicMock(return_value={"wood": stock, "marble": 0, "wine": 0})
         runner._reserved_for = MagicMock(return_value=0)
-        before = {"remaining": 300_000, "is_upgrading": False, "island_id": "77", "free_remaining": free, "level": 10, "next_level": 11}
+        runner._schedule_modify_restore = MagicMock(return_value="")
+        before = {"remaining": remaining, "is_upgrading": False, "island_id": "77", "free_remaining": free, "level": 10, "next_level": 11}
         after = state_after or {**before, "remaining": 0, "is_upgrading": True, "finish_at_ts": 0, "free_remaining": 0}
         job = {"job_id": "j", "account_id": "a", "game_account_id": None, "inputs": {
             "city_id": "123", "donation_type": donation_type, "donation_method": 2, "method_value": 25, "random_wait_minutes": 0,
@@ -184,11 +193,31 @@ class FreeBalanceTests(unittest.TestCase):
         runner.get_or_login_game_client.return_value.donate.assert_called_once_with(
             island_id="77", donation_type="tradegood", amount=5_000)
 
-    def test_accounts_with_a_balance_wake_a_few_random_minutes_after_the_upgrade(self):
-        upgrading = {"is_upgrading": True, "free_remaining": 10}
-        delays = {DonateLoopRunner._spread(1_000, upgrading) for _ in range(30)}
-        self.assertTrue(all(1_000 <= d <= 1_300 for d in delays))
-        self.assertEqual(DonateLoopRunner._spread(1_000, {"is_upgrading": True, "free_remaining": 0}), 1_000)
+    def test_with_the_balance_the_next_cycle_is_the_end_of_the_upgrade_plus_up_to_30_minutes(self):
+        # N-288: short (1 h) and long (2 days) upgrades alike, whatever the job's interval
+        for upgrade in (3_600, 2 * 86_400):
+            state = {"is_upgrading": True, "finish_at_ts": int(time.time()) + upgrade}
+            delays = {free_wake_delay(86_400, state, True) for _ in range(30)}
+            self.assertTrue(all(upgrade + 80 <= d <= upgrade + 90 + 1_800 for d in delays), (upgrade, delays))
+        short = {"is_upgrading": True, "finish_at_ts": int(time.time()) + 3_600}
+        self.assertEqual(free_wake_delay(86_400, short, False), 86_400)   # without the balance: the job's interval
+
+    def test_last_balance_smaller_than_the_level_is_given_alone_and_the_rule_comes_back(self):
+        after = {"remaining": 20_000, "is_upgrading": False, "island_id": "77", "free_remaining": 0, "level": 10, "next_level": 11,
+                 "finish_at_ts": 0}
+        runner, result = self.run_cycle(donation_type="wood", free=80_000, stock=50_000, state_after=after,
+                                        remaining=100_000, extra={"free_until_sawmill": 20})
+        runner.get_or_login_game_client.return_value.donate.assert_called_once_with(
+            island_id="77", donation_type="resource", amount=80_000)
+        self.assertEqual(result.reschedule_seconds, 86_400)
+
+    def test_a_level_completed_by_the_balance_wakes_at_the_end_of_the_upgrade(self):
+        after = {"remaining": 0, "is_upgrading": True, "island_id": "77", "free_remaining": 500_000, "level": 10, "next_level": 11,
+                 "finish_at_ts": int(time.time()) + 3_600}
+        _runner, result = self.run_cycle(donation_type="wood", free=800_000, stock=0, state_after=after,
+                                         extra={"free_until_sawmill": 20})
+        self.assertTrue(3_600 + 80 <= result.reschedule_seconds <= 3_600 + 90 + 1_800, result.reschedule_seconds)
+
 
 if __name__ == "__main__":
     unittest.main()

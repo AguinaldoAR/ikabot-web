@@ -11,12 +11,12 @@ from typing import Any
 from core.runner_registry import register_runner
 from runners.base import BaseRunner, RunnerResult
 from services.donation_automation import (
-    FREE_WAKE_JITTER_SECONDS,
     NO_STOCK_RETRY_SECONDS,
     RETRY_BUFFER_SECONDS,
     build_modify_production_inputs,
-    compute_due_delay,
+    free_fast,
     free_fast_until,
+    free_wake_delay,
     is_quantity_refused,
     plan_with_free_balance,
 )
@@ -97,6 +97,7 @@ class DonateLoopRunner(BaseRunner):
             client = self.get_or_login_game_client(jid, aid, ga_id, creds)
             before = fetch_donation_project_state(client, int(city_id), donation_type)
             next_inputs = self._next_inputs(inputs, carry_over_amount)
+            fast_until = free_fast_until(inputs, donation_type)
 
             if target_level > 0 and self._target_level_reached(before, target_level):
                 scheduled_job_id = self._schedule_modify_restore(
@@ -135,7 +136,7 @@ class DonateLoopRunner(BaseRunner):
                 )
                 if scheduled_job_id:
                     next_inputs["modify_restore_finish_at_ts"] = int(before.get("finish_at_ts") or 0)
-                next_delay = self._spread(compute_due_delay(base_delay, before), before)
+                next_delay = free_wake_delay(base_delay, before, free_fast(before, fast_until))
                 self.log(
                     jid,
                     "info",
@@ -173,12 +174,11 @@ class DonateLoopRunner(BaseRunner):
             resource_key = "wood"
             stock = self._fetch_city_resources(city_id).get(resource_key, 0)
             reserved = self._reserved_for(jid, ga_id, city_id, resource_key)
-            # N-283: the free balance (back from the graveyard) is spent first by the game; up to the level chosen in
-            # the job it completes each level at once, above it the job's own rule goes on.
+            # N-283/N-288: the free balance (back from the graveyard) is spent first by the game; up to the level
+            # chosen in the job only the balance is given, completing each level at once; above it, or once the
+            # balance is over, the job's own rule goes on.
             free_balance = max(0, int(before.get("free_remaining") or 0))
-            fast_until = free_fast_until(inputs, donation_type)
-            reaching = int(before.get("next_level") or 0) or int(before.get("level") or 0) + 1
-            fast = bool(free_balance and fast_until and reaching <= fast_until)
+            fast = free_fast(before, fast_until)
             donation_amount, next_carry_over, from_free = plan_with_free_balance(
                 planned=planned_amount, remaining=before["remaining"], stock=stock, reserved=reserved,
                 cycle_amount=computed_amount, free=free_balance, fast=fast,
@@ -265,7 +265,7 @@ class DonateLoopRunner(BaseRunner):
                     },
                 )
 
-            next_delay = self._spread(compute_due_delay(base_delay, after), after)
+            next_delay = free_wake_delay(base_delay, after, free_fast(after, fast_until))
             next_inputs = self._next_inputs(inputs, next_carry_over)
             if scheduled_job_id:
                 next_inputs["modify_restore_finish_at_ts"] = int(after.get("finish_at_ts") or 0)
@@ -334,15 +334,6 @@ class DonateLoopRunner(BaseRunner):
                 reschedule_inputs=self._next_inputs(inputs, carry_over_amount),
                 data={"error": exc_str, "retry_delay": retry_delay},
             )
-
-    @staticmethod
-    def _spread(delay: int, project_state: dict[str, Any]) -> int:
-        """N-283: with a free balance the cycle wakes right after the upgrade ends; several accounts of the island
-        would wake together, so each one waits a few random minutes more (the first to donate starts the level,
-        the others find it upgrading)."""
-        if project_state.get("is_upgrading") and int(project_state.get("free_remaining") or 0) > 0:
-            return delay + random.randint(0, FREE_WAKE_JITTER_SECONDS)
-        return delay
 
     @staticmethod
     def _to_int(raw: Any, default: int) -> int:

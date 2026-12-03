@@ -2,6 +2,7 @@
 
 from __future__ import annotations
 
+import random
 import time
 from typing import Any
 
@@ -72,7 +73,7 @@ def cap_donation(*, planned: int, remaining: int, stock: int, reserved: int, cyc
     return given, carry
 
 
-FREE_WAKE_JITTER_SECONDS = 5 * 60    # accounts of one island that wake at the same end of an upgrade spread out
+FREE_WAKE_JITTER_SECONDS = 30 * 60   # N-288: with a free balance the next cycle is the end of the upgrade + up to 30 min
 
 
 def free_fast_until(inputs: dict[str, Any], donation_type: str) -> int:
@@ -85,18 +86,45 @@ def free_fast_until(inputs: dict[str, Any], donation_type: str) -> int:
         return 0
 
 
+def free_fast(project_state: dict[str, Any], fast_until: int) -> bool:
+    """N-283/N-288: the free balance drives this destination -- there is balance left and the level it reaches is
+    up to the one chosen in the job."""
+    if fast_until <= 0 or int(project_state.get("free_remaining") or 0) <= 0:
+        return False
+    reaching = int(project_state.get("next_level") or 0) or int(project_state.get("level") or 0) + 1
+    return reaching <= fast_until
+
+
 def plan_with_free_balance(*, planned: int, remaining: int, stock: int, reserved: int, cycle_amount: int,
                            free: int, fast: bool) -> tuple[int, int, int]:
     """What to give with a free donation balance (an account back from the graveyard). Returns (given, carry, from_free).
 
-    The game takes a donation from that balance first and only the rest from the warehouse, so the balance counts
-    as stock the construction reservations do not touch: the warehouse part never passes stock - reserved. With
-    ``fast`` the balance also completes the level on top of the cycle's own amount.
+    The game takes a donation from that balance first and only the rest from the warehouse. The construction
+    reservations only hold back warehouse wood, never the balance (N-288).
+
+    With ``fast`` (N-288) only the balance is given, up to what the level still needs: the warehouse is left alone,
+    and a last balance smaller than the level is given whole -- the next cycle is the job's own rule again. The
+    carry of the job's rule is kept for that next normal cycle.
     """
     free = max(0, int(free or 0))
-    total = planned + (free if fast and remaining > 0 else 0)
-    given, carry = cap_donation(planned=total, remaining=remaining, stock=stock + free, reserved=reserved, cycle_amount=cycle_amount)
+    if fast:
+        given = min(free, max(0, remaining)) if remaining > 0 else 0
+        carry = max(0, min(planned - cycle_amount, max(0, cycle_amount)))
+        return given, carry, given
+    warehouse = max(0, stock - max(0, reserved))
+    given, carry = cap_donation(planned=planned, remaining=remaining, stock=warehouse + free, reserved=0, cycle_amount=cycle_amount)
     return given, carry, min(given, free)
+
+
+def free_wake_delay(base_delay: int, project_state: dict[str, Any], fast: bool) -> int:
+    """N-288: while the free balance drives the destination, come back right after the upgrade ends (plus a random
+    wait of up to 30 min, so the accounts of one island do not wake together), short or long. Otherwise the job's
+    interval, or the end of a longer upgrade."""
+    finish_at_ts = int(project_state.get("finish_at_ts") or 0)
+    if fast and project_state.get("is_upgrading") and finish_at_ts > 0:
+        wait = max(0, finish_at_ts - int(time.time())) + RETRY_BUFFER_SECONDS
+        return max(60, wait + random.randint(0, FREE_WAKE_JITTER_SECONDS))
+    return compute_due_delay(base_delay, project_state)
 
 
 def is_quantity_refused(message: str) -> bool:
