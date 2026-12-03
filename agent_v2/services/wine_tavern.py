@@ -123,6 +123,12 @@ def parse_tavern_state(tavern_html: str) -> TavernState:
     spendings_match = re.search(r"wineSpendings:\s*([-\d.,]+)", tavern_html)
     if spendings_match:
         spendings = abs(_num(spendings_match.group(1), 0))
+    else:
+        # N-289: the ajax window has no option marked "selected" and a fixed slider title; the level served comes from
+        # the city's "wineSpendings" in the background data (JSON), matched to the cost of each option.
+        json_match = re.search(r'"wineSpendings"\s*:\s*(-?\d+(?:\.\d+)?)', tavern_html)
+        if json_match:
+            spendings = abs(int(round(float(json_match.group(1)))))
 
     happiness_bonus = 0
     bonus_match = re.search(r'id=\\"bonus\\"[^>]*title=\\"(\d+)\\"', tavern_html)

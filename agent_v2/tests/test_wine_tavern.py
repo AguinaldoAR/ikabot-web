@@ -45,7 +45,17 @@ WHOLE_PAGE = (
 )
 
 
+# The same window after the tavern was set to 30 (seen in the game): still no option marked "selected", the slider
+# title still says 0; the level served is only in the background data.
+SERVING_30 = AJAX_WINDOW.replace(r'value=\"0\" selected>', r'value=\"0\">').replace(
+    '"time":1796314661}]', '"time":1796314661}],["updateBackgroundData",{"producedTradegood":2,"wineSpendings":61,"x":1}]')
+
+
 class TavernWindowTests(unittest.TestCase):
+    def test_the_level_served_comes_from_the_wine_spendings(self):
+        state = parse_tavern_state(SERVING_30)
+        self.assertEqual((state.current_amount, state.max_amount, state.wine_spendings_per_hour), (30, 30, 61))
+
     def test_the_ajax_window_is_read_whole(self):
         state = parse_tavern_state(AJAX_WINDOW)
         self.assertEqual((state.current_amount, state.max_amount), (0, 30))
