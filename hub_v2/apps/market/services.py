@@ -24,6 +24,7 @@ from django.utils import timezone
 from apps.accounts.models import GameAccount
 from apps.game.models import AccountSnapshot
 from apps.jobs.models import ConstructionResourceReservation, Job, JobLog
+from apps.jobs.services.eligibility import disabled_reason, enabled_game_accounts
 from apps.jobs.services.workflows import create_job_with_workflow
 from apps.telegram.services.bot_api import send_message, edit_message_text
 
@@ -646,6 +647,9 @@ def create_internal_order_result(
     production_eta_seconds: int | None = None,
     missing_resource_keys: str = "",
 ) -> InternalOrderCreateResult:
+    blocked_reason = disabled_reason(buyer_ga.account, buyer_ga)   # N-285: a disabled account never buys
+    if blocked_reason:
+        return InternalOrderCreateResult(ok=False, code="buyer_disabled", detail=blocked_reason)
     has_gold, gold_position = _has_gold_for_market_order(buyer_ga, amount=amount, unit_price=unit_price)
     if not has_gold:
         logger.warning(
@@ -911,6 +915,9 @@ def create_internal_gold_raise_order_result(
     reason_detail: str = "",
     existing_sell_job: Job | None = None,
 ) -> InternalOrderCreateResult:
+    blocked_reason = disabled_reason(seller_ga.account, seller_ga)   # N-285: a disabled account never sells
+    if blocked_reason:
+        return InternalOrderCreateResult(ok=False, code="seller_disabled", detail=blocked_reason)
     seller_snap = _load_snapshot(seller_ga)
     seller_city = _find_city_in_snapshot(seller_snap, seller_city_id)
     if seller_city is None:
@@ -920,7 +927,7 @@ def create_internal_gold_raise_order_result(
     visibility_blocked = False
     candidates: list[tuple[int, GameAccount, int, int]] = []
     buyer_qs = (
-        GameAccount.objects.filter(open_for_market=True, active=True, blocked=False)
+        GameAccount.objects.filter(enabled_game_accounts(), open_for_market=True)
         # N-106: trades never cross organizations, with or without a person behind the request
         .filter(account__organization_id=seller_ga.account.organization_id)
         .exclude(account__node=seller_ga.account.node)
@@ -988,7 +995,7 @@ def iter_eligible_sellers(
     matches: list[tuple[GameAccount, dict, int]] = []
 
     candidates = (
-        GameAccount.objects.filter(open_for_market=True, active=True, blocked=False)
+        GameAccount.objects.filter(enabled_game_accounts(), open_for_market=True)
         .filter(account__organization_id=buyer_ga.account.organization_id)   # N-106: never across organizations
         .exclude(account__node=buyer_node)
         .select_related("account", "account__node")
@@ -1053,7 +1060,7 @@ def iter_seller_candidates(
     full: list[tuple[GameAccount, dict, int, int]] = []
     partial: list[tuple[GameAccount, dict, int, int]] = []
     candidates = (
-        GameAccount.objects.filter(open_for_market=True, active=True, blocked=False)
+        GameAccount.objects.filter(enabled_game_accounts(), open_for_market=True)
         .filter(account__organization_id=buyer_ga.account.organization_id)   # N-106: never across organizations
         .exclude(account__node=buyer_ga.node)
         .select_related("account", "account__node")

@@ -210,3 +210,44 @@ class PartialFillTests(TestCase):
         _order, cleanup = self._failed_buy(first, delivered=0)
 
         self.assertEqual((cleanup["cleanup_leftover_amount"], cleanup["cleanup_keep_total"]), (20_000, 7_000))
+
+
+class DisabledAccountsStayOutOfTheMarketTests(TestCase):
+    """N-285: a character whose lobby account or agent is disabled neither sells, buys nor shows up."""
+
+    setUp = PartialFillTests.setUp
+    _seller = PartialFillTests._seller
+    _order = PartialFillTests._order
+
+    def test_disabled_lobby_or_agent_never_sells(self):
+        lobby_off = self._seller("lobby-off", [_seller_city(303, 150_000)])
+        Account.objects.filter(pk=lobby_off.account_id).update(active=False)
+        agent_off = self._seller("agent-off", [_seller_city(404, 150_000)])
+        Node.objects.filter(pk=agent_off.account.node_id).update(active=False)
+
+        self.assertEqual(iter_seller_candidates(self.buyer_ga, MARBLE, 100_000), [])
+        self.assertEqual(self._order(100_000).code, "no_seller")
+
+        enabled = self._seller("enabled", [_seller_city(505, 150_000)])
+        self.assertEqual(self._order(100_000).order.seller_game_account_id, enabled.pk)
+
+    def test_disabled_lobby_never_buys(self):
+        self._seller("enabled", [_seller_city(303, 150_000)])
+        Account.objects.filter(pk=self.buyer_account.pk).update(active=False)
+        self.buyer_ga.refresh_from_db()
+
+        result = self._order(100_000)
+
+        self.assertEqual((result.ok, result.code), (False, "buyer_disabled"))
+        self.assertEqual(InternalMarketOrder.objects.count(), 0)
+
+    def test_dashboard_lists_only_enabled_participants(self):
+        from .views import _build_participant_rows
+
+        self._seller("enabled", [_seller_city(303, 150_000)])
+        lobby_off = self._seller("lobby-off", [_seller_city(404, 150_000)])
+        Account.objects.filter(pk=lobby_off.account_id).update(active=False)
+
+        names = {row["ga"].name for row in _build_participant_rows()}
+        self.assertIn("enabled", names)
+        self.assertNotIn("lobby-off", names)

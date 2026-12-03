@@ -18,6 +18,7 @@ from django.views import View
 from django.views.generic import DetailView, TemplateView
 
 from apps.accounts.models import GameAccount
+from apps.jobs.services.eligibility import enabled_game_accounts
 from apps.game.models import AccountSnapshot
 from core.mixins.views import FilterSortListView
 
@@ -91,7 +92,7 @@ def _market_city_options(game_account: GameAccount) -> list[dict]:
 
 def _build_participant_rows() -> list[dict]:
     game_accounts = (
-        GameAccount.objects.filter(active=True)
+        GameAccount.objects.filter(enabled_game_accounts())
         .select_related("account", "account__node")
         .order_by("-open_for_market", "account__node__name", "name")
     )
@@ -150,7 +151,7 @@ class MarketDashboardView(LoginRequiredMixin, TemplateView):
                 "city_options": _market_city_options(ga),
             }
             for ga in (
-                GameAccount.objects.filter(active=True)
+                GameAccount.objects.filter(enabled_game_accounts())
                 .select_related("account")
                 .order_by("account__label", "name")
             )
@@ -238,7 +239,7 @@ class PublicMarketView(LoginRequiredMixin, TemplateView):
             for ga in scan_accounts
         ]
         ctx["current_url"] = url()
-        ctx["all_accounts"] = list(GameAccount.objects.filter(active=True).order_by("name"))
+        ctx["all_accounts"] = list(GameAccount.objects.filter(enabled_game_accounts()).order_by("name"))
         return ctx
 
 
@@ -409,6 +410,7 @@ class MarketOrderCreateView(LoginRequiredMixin, View):
                     "buyer_without_branch_office": "sem Branch Office",
                     "no_visible_market_city": "sem cidade compradora com alcance de mercado para o vendedor",
                     "no_seller": "sem vendedor elegível",
+                    "buyer_disabled": "conta desativada",
                 }.get(result.error, result.error or "falha ao criar ordem")
                 if result.detail:
                     failure_reason = f"{failure_reason} ({result.detail})"
