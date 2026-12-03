@@ -16,7 +16,11 @@
     <div style="height:4px;border-radius:2px;background:var(--ik-sea);width:{% widthratio bulk_delete.done bulk_delete.total 100 %}%;transition:width .4s;"></div>
   </div>
   {% elif bulk_delete.status == 'done' %}
+  {% if bulk_delete.failed %}
+  <i class="bi bi-exclamation-circle" style="color: var(--ik-warn);"></i> Exclusão concluída: {{ bulk_delete.done }} de {{ bulk_delete.total }} {{ bulk_delete.kind }}. {{ bulk_delete.failed }} não {{ bulk_delete.failed|pluralize:"pôde,puderam" }} ser excluído{{ bulk_delete.failed|pluralize }} e {{ bulk_delete.failed|pluralize:"voltou,voltaram" }} para a lista.
+  {% else %}
   <i class="bi bi-check2-circle" style="color:#5f8c4e;"></i> Exclusão concluída: {{ bulk_delete.total }} {{ bulk_delete.kind }}.
+  {% endif %}
   {% elif bulk_delete.status == 'cancelled' %}
   <i class="bi bi-x-circle"></i> Exclusão cancelada: {{ bulk_delete.done }} de {{ bulk_delete.total }} excluídos.
   {% else %}

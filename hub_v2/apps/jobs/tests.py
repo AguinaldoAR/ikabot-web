@@ -1244,6 +1244,67 @@ class BulkDeleteInBatchesTests(TestCase):
         self.assertFalse(Workflow.objects.filter(pk=workflow.pk).exists())
         self.assertEqual(bulk_delete.progress(self.user.pk)["status"], "done")
 
+    def test_a_line_written_while_deleting_is_deleted_and_the_batch_tried_again(self):
+        # N-284: a running job wrote a log line between "logs" and "job"; that stopped the whole deletion
+        from django.db import IntegrityError
+        from django.db.models.query import QuerySet
+
+        from .services import bulk_delete
+
+        workflow = self._workflow_with_jobs()
+        Job.objects.filter(workflow=workflow).update(status="running")
+        original, calls = QuerySet.delete, []
+
+        def flaky(queryset):
+            if queryset.model is Job and not calls:
+                calls.append(1)
+                raise IntegrityError("(1451, 'Cannot delete or update a parent row: ... `jobs_joblog` ...')")
+            return original(queryset)
+
+        with patch.object(QuerySet, "delete", autospec=True, side_effect=flaky), patch.object(bulk_delete.time, "sleep"):
+            self.client.post(reverse("jobs:workflow-bulk-delete"), {"workflow_ids[]": [str(workflow.pk)]})
+        self.assertEqual(calls, [1])
+        self.assertFalse(Workflow.objects.filter(pk=workflow.pk).exists())
+        self.assertEqual(bulk_delete.progress(self.user.pk)["status"], "done")
+
+    def test_an_item_that_fails_goes_back_to_the_list_and_the_others_are_deleted(self):
+        from .services import bulk_delete
+
+        stuck, gone = self._workflow_with_jobs(), self._workflow_with_jobs()
+        original = bulk_delete._delete_workflow
+
+        def fail_one(workflow_id, beat):
+            if str(workflow_id) == str(stuck.pk):
+                raise RuntimeError("boom")
+            return original(workflow_id, beat)
+
+        with patch.object(bulk_delete, "_delete_workflow", side_effect=fail_one):
+            self.client.post(reverse("jobs:workflow-bulk-delete"), {"workflow_ids[]": [str(stuck.pk), str(gone.pk)]})
+        stuck.refresh_from_db()
+        self.assertIsNone(stuck.archived_at)                              # visible again, can be asked again
+        self.assertFalse(Workflow.objects.filter(pk=gone.pk).exists())
+        progress = bulk_delete.progress(self.user.pk)
+        self.assertEqual((progress["status"], progress["done"], progress["failed"]), ("done", 1, 1))
+        banner = self.client.get(reverse("jobs:bulk-delete-status"), HTTP_HX_REQUEST="true")
+        self.assertContains(banner, "voltou para a lista")
+
+    def test_a_deletion_stopped_in_an_error_goes_on_with_the_workflow_it_dropped(self):
+        from django.core.cache import cache
+
+        from .services import bulk_delete
+
+        stamp = timezone.now()
+        queued, dropped, other = self._workflow_with_jobs(), self._workflow_with_jobs(), self._workflow_with_jobs()
+        Workflow.objects.filter(pk__in=[queued.pk, dropped.pk]).update(archived_at=stamp)
+        Workflow.objects.filter(pk=other.pk).update(archived_at=stamp - timedelta(days=1))    # another deletion
+        cache.set(bulk_delete._key(self.user.pk), {"status": "error", "kind": "workflows", "total": 3, "done": 1,
+                                                   "pending": [["w", str(queued.pk), stamp.isoformat()]], "at": 0,
+                                                   "error": "A exclusão parou num erro"}, 600)
+        self.client.get(reverse("jobs:job-list"))
+        self.assertFalse(Workflow.objects.filter(pk__in=[queued.pk, dropped.pk]).exists())
+        self.assertTrue(Workflow.objects.filter(pk=other.pk).exists())
+        self.assertEqual(bulk_delete.progress(self.user.pk)["status"], "done")
+
     def test_the_jobs_queued_leave_the_technical_list(self):
         import time
 

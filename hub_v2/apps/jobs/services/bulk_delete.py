@@ -10,6 +10,11 @@ workflow. A batch that waits too long on a lock is tried again.
 What is still to delete is kept in the cache (the queue): a second request while one runs joins it
 instead of being refused, and a deletion cut by a restart of the hub goes on when the list is opened
 or another deletion is asked (nothing stays locked). How far it got is shown on the list.
+
+N-284: a job still running wrote a log line between "logs" and "job" and the database refused the job (its log
+points at it); that one error stopped the whole queue and left the rest hidden. Now the active jobs are cancelled
+first, a log line that arrives in between is deleted and the batch tried again, an item that still fails goes back
+to the list and the queue goes on, and a deletion that stopped in an error goes on like one cut by a restart.
 """
 from __future__ import annotations
 
@@ -28,6 +33,8 @@ PROGRESS_SECONDS = 6 * 3600
 SHOW_DONE_SECONDS = 60          # a finished or cancelled deletion stays on the list this long
 SHOW_ERROR_SECONDS = 600
 STALE_SECONDS = 180            # a running deletion that has not moved in this long was cut (hub restarted)
+ACTIVE_STATUSES = ("queued", "scheduled", "running")
+LATE_LOG_RETRIES = 3            # a running job may still write a line while its batch is deleted
 BUSY_RETRIES = 8
 BUSY_WAIT_SECONDS = 15
 LOCK_SECONDS = 10
@@ -43,7 +50,8 @@ def progress(user_id) -> dict | None:
         return None
     # N-201 (Rodrigo, 20/11): the end is shown for a moment, then the banner goes away (it stayed for hours)
     ended_ago = time.time() - float(value.get("finished_at") or value.get("at") or 0)
-    if value.get("status") in ("done", "cancelled") and ended_ago > SHOW_DONE_SECONDS:
+    shown_for = SHOW_ERROR_SECONDS if value.get("failed") else SHOW_DONE_SECONDS
+    if value.get("status") in ("done", "cancelled") and ended_ago > shown_for:
         return None
     if value.get("status") == "error" and ended_ago > SHOW_ERROR_SECONDS:
         return None
@@ -51,6 +59,7 @@ def progress(user_id) -> dict | None:
     shown["left"] = len(value.get("pending") or [])
     if value.get("status") == "running" and _stale(value):
         shown["status"] = "interrupted"
+    shown["failed"] = int(value.get("failed") or 0)
     return shown
 
 
@@ -96,19 +105,47 @@ def _retrying(step, *args):
             time.sleep(BUSY_WAIT_SECONDS * (attempt + 1))
 
 
+def _late_log(exc: Exception) -> bool:
+    """The database refused a job because a log line still points at it (written after its logs went)."""
+    from django.db import IntegrityError
+
+    return isinstance(exc, IntegrityError) and "jobs_joblog" in str(exc)
+
+
 def _delete_jobs(job_ids: list) -> int:
     """These jobs, with their log lines (straight in the database) and what hangs on them (Django)."""
+    from django.db import transaction
+    from django.utils import timezone
+
     from apps.jobs.models import Job, JobLog
 
-    logs = JobLog.objects.filter(job_id__in=job_ids)
-    logs._raw_delete(logs.db)
-    deleted, _ = Job.objects.filter(pk__in=job_ids).delete()
-    return deleted
+    now = timezone.now()
+    # an active job would go on writing lines (and the agent would take a queued one) while it is deleted
+    Job.objects.filter(pk__in=job_ids, status__in=ACTIVE_STATUSES).update(
+        status="cancelled", finished_at=now, updated_at=now, lease_expires_at=None)
+    for attempt in range(LATE_LOG_RETRIES + 1):
+        try:
+            with transaction.atomic():
+                logs = JobLog.objects.filter(job_id__in=job_ids)
+                logs._raw_delete(logs.db)
+                deleted, _ = Job.objects.filter(pk__in=job_ids).delete()
+            return deleted
+        except Exception as exc:  # noqa: BLE001 - only a line written in between is tried again here
+            if not _late_log(exc) or attempt == LATE_LOG_RETRIES:
+                raise
+            time.sleep(0.5)
+    return 0
 
 
 def _delete_workflow(workflow_id, beat) -> None:
+    from django.utils import timezone
+
     from apps.jobs.models import Job, Workflow, WorkflowRun
 
+    # N-284: all of the workflow stops first, not batch by batch (a later batch would go on writing meanwhile)
+    now = timezone.now()
+    Job.objects.filter(workflow_id=workflow_id, status__in=ACTIVE_STATUSES).update(
+        status="cancelled", finished_at=now, updated_at=now, lease_expires_at=None)
     job_ids = [str(pk) for pk in Job.objects.filter(workflow_id=workflow_id).values_list("pk", flat=True)]
     for start in range(0, len(job_ids), JOB_BATCH):
         _retrying(_delete_jobs, job_ids[start:start + JOB_BATCH])
@@ -191,15 +228,40 @@ def cancel(user_id) -> int:
     return back
 
 
+def _stopped_in_error(value: dict) -> bool:
+    return value.get("status") == "error" and bool(value.get("pending"))
+
+
+def _lost_workflows(value: dict) -> list:
+    """N-284: before the fix an error dropped the workflow it was deleting from the queue, still hidden: the
+    workflows this deletion hid (same stamp) that still exist and are not queued go back in the queue."""
+    from datetime import datetime
+
+    from apps.jobs.models import Workflow
+
+    pending = list(value.get("pending") or [])
+    stamps = {i[2] for i in pending if i[0] == "w" and len(i) > 2 and i[2]}
+    if not stamps:
+        return []
+    queued = {i[1] for i in pending}
+    found = Workflow.objects.filter(archived_at__in=[datetime.fromisoformat(s) for s in stamps]).values_list("pk", "archived_at")
+    return [["w", str(pk), stamp.isoformat()] for pk, stamp in found if str(pk) not in queued]
+
+
 def resume_if_cut(user_id) -> bool:
-    """A deletion cut by a restart (no progress for a while, still things to delete) goes on."""
+    """A deletion cut by a restart (no progress for a while, still things to delete) or stopped in an error goes on."""
     value = cache.get(_key(user_id))
-    if not isinstance(value, dict) or value.get("status") != "running" or not value.get("pending") or not _stale(value):
+    if not isinstance(value, dict) or not value.get("pending"):
         return False
+    if not ((value.get("status") == "running" and _stale(value)) or _stopped_in_error(value)):
+        return False
+    lost = _lost_workflows(value) if _stopped_in_error(value) else []
 
     def touch(v):
-        if v.get("status") == "running" and _stale(v):
-            v["at"] = time.time()
+        if (v.get("status") == "running" and _stale(v)) or _stopped_in_error(v):
+            known = {tuple(i[:2]) for i in v.get("pending") or []}
+            v["pending"] = [i for i in lost if tuple(i[:2]) not in known] + list(v.get("pending") or [])
+            v.update(status="running", error="", at=time.time())
             return True
         return False
 
@@ -235,16 +297,33 @@ def _run(user_id) -> None:
         v["at"] = time.time()
         return batch
 
+    def give_back(batch) -> None:
+        """An item that could not be deleted goes back to the list (a workflow this deletion hid shows again)."""
+        from datetime import datetime
+
+        from apps.jobs.models import Workflow
+
+        for item in batch:
+            if item[0] == "w" and len(item) > 2 and item[2]:
+                Workflow.objects.filter(pk=item[1], archived_at=datetime.fromisoformat(item[2])).update(archived_at=None)
+
     def work():
         try:
             while True:
                 batch = _locked(user_id, take)
                 if not batch:
                     break
-                if batch[0][0] == "w":
-                    _delete_workflow(batch[0][1], beat)
-                else:
-                    _retrying(_delete_jobs, [item[1] for item in batch])
+                try:
+                    if batch[0][0] == "w":
+                        _delete_workflow(batch[0][1], beat)
+                    else:
+                        _retrying(_delete_jobs, [item[1] for item in batch])
+                except Exception:  # noqa: BLE001 - one item does not stop the others (N-284)
+                    logger.exception("Bulk deletion: item not deleted, the queue goes on")
+                    give_back(batch)
+                    _locked(user_id, lambda v, n=len(batch): v.update(failed=int(v.get("failed") or 0) + n, at=time.time())
+                            if v.get("status") == "running" else None)
+                    continue
                 _locked(user_id, lambda v, n=len(batch): v.update(done=int(v.get("done") or 0) + n, at=time.time())
                         if v.get("status") == "running" else None)
         except Exception:  # noqa: BLE001 - what was deleted stays deleted; the page says it stopped
