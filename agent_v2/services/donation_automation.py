@@ -75,19 +75,28 @@ def cap_donation(*, planned: int, remaining: int, stock: int, reserved: int, cyc
 FREE_WAKE_JITTER_SECONDS = 5 * 60    # accounts of one island that wake at the same end of an upgrade spread out
 
 
-def add_free_balance(*, given: int, remaining: int, free: int) -> tuple[int, int]:
-    """N-283: the free donation balance (an account back from the graveyard) completes the level.
+def free_fast_until(inputs: dict[str, Any], donation_type: str) -> int:
+    """N-283: up to which level the free donation balance completes each level at once (0 = never, the job's
+    own rule only). Set per destination when the job is created."""
+    key = "free_until_sawmill" if donation_type == "resource" else "free_until_luxury"
+    try:
+        return max(0, int(str(inputs.get(key) or "0").strip() or "0"))
+    except ValueError:
+        return 0
 
-    The game takes a donation from that balance first and only the rest from the warehouse, so on top of
-    what the cycle gives from the city the balance covers what the level still needs. Returns the total to
-    send and how much of it the balance pays. Without knowing what the level needs, nothing is added.
+
+def plan_with_free_balance(*, planned: int, remaining: int, stock: int, reserved: int, cycle_amount: int,
+                           free: int, fast: bool) -> tuple[int, int, int]:
+    """What to give with a free donation balance (an account back from the graveyard). Returns (given, carry, from_free).
+
+    The game takes a donation from that balance first and only the rest from the warehouse, so the balance counts
+    as stock the construction reservations do not touch: the warehouse part never passes stock - reserved. With
+    ``fast`` the balance also completes the level on top of the cycle's own amount.
     """
     free = max(0, int(free or 0))
-    given = max(0, int(given or 0))
-    if free <= 0 or remaining <= 0:
-        return given, min(given, free)
-    total = max(given, min(remaining, given + free))
-    return total, min(total, free)
+    total = planned + (free if fast and remaining > 0 else 0)
+    given, carry = cap_donation(planned=total, remaining=remaining, stock=stock + free, reserved=reserved, cycle_amount=cycle_amount)
+    return given, carry, min(given, free)
 
 
 def is_quantity_refused(message: str) -> bool:

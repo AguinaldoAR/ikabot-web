@@ -14,11 +14,11 @@ from services.donation_automation import (
     FREE_WAKE_JITTER_SECONDS,
     NO_STOCK_RETRY_SECONDS,
     RETRY_BUFFER_SECONDS,
-    add_free_balance,
     build_modify_production_inputs,
-    cap_donation,
     compute_due_delay,
+    free_fast_until,
     is_quantity_refused,
+    plan_with_free_balance,
 )
 from services.island_donation import (
     clean_number,
@@ -173,11 +173,16 @@ class DonateLoopRunner(BaseRunner):
             resource_key = "wood"
             stock = self._fetch_city_resources(city_id).get(resource_key, 0)
             reserved = self._reserved_for(jid, ga_id, city_id, resource_key)
-            donation_amount, next_carry_over = cap_donation(
-                planned=planned_amount, remaining=before["remaining"], stock=stock, reserved=reserved, cycle_amount=computed_amount,
-            )
+            # N-283: the free balance (back from the graveyard) is spent first by the game; up to the level chosen in
+            # the job it completes each level at once, above it the job's own rule goes on.
             free_balance = max(0, int(before.get("free_remaining") or 0))
-            donation_amount, from_free = add_free_balance(given=donation_amount, remaining=before["remaining"], free=free_balance)
+            fast_until = free_fast_until(inputs, donation_type)
+            reaching = int(before.get("next_level") or 0) or int(before.get("level") or 0) + 1
+            fast = bool(free_balance and fast_until and reaching <= fast_until)
+            donation_amount, next_carry_over, from_free = plan_with_free_balance(
+                planned=planned_amount, remaining=before["remaining"], stock=stock, reserved=reserved,
+                cycle_amount=computed_amount, free=free_balance, fast=fast,
+            )
 
             if donation_amount <= 0:
                 no_stock = planned_amount > 0 and stock - reserved < planned_amount
@@ -210,6 +215,7 @@ class DonateLoopRunner(BaseRunner):
                     f"Postando doacao: planejado={planned_amount:,} | efetivo={donation_amount:,} | "
                     f"estoque={stock:,} | reservado_obras={reserved:,} | "
                     f"saldo_gratis={free_balance:,} | do_saldo_gratis={from_free:,} | "
+                    f"completar_nivel={'sim' if fast else 'nao'} (ate {fast_until or '-'}) | "
                     f"faltava_antes={before['remaining']:,} | sobra_proximo={next_carry_over:,}"
                 ),
             )

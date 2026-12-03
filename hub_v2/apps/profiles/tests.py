@@ -73,6 +73,20 @@ class PresetConfigurationTests(TestCase):
                 selected = [c['value'] for c in controls if c.get('name') == f'cities__{self.ga.pk}' and 'checked' in c]
                 self.assertEqual(selected, ['22'])
 
+    def test_free_balance_levels_are_saved_per_destination_and_shown_once(self):
+        # N-283: up to these levels the free donation balance completes each level (accounts back from the graveyard)
+        self.client.force_login(get_user_model().objects.create_superuser('preset-admin', 'admin@example.com', 'x'))
+        data = {**self.payload(), 'free_until_sawmill': '30', 'free_until_luxury': '25'}
+        self.assertEqual(self.client.post(self.url, data).status_code, 302)
+        self.action.refresh_from_db()
+        saved = json.loads(self.action.inputs_json)
+        self.assertEqual((saved['free_until_sawmill'], saved['free_until_luxury']), (30, 25))
+        page = self.client.get(self.url)
+        self.assertContains(page, 'Saldo grátis')
+        controls = Controls(page.content.decode()).controls
+        for name in ('free_until_sawmill', 'free_until_luxury'):
+            self.assertEqual(sum(c.get('name') == name for c in controls), 1)
+
     def test_invalid_submission_preserves_saved_configuration(self):
         self.client.post(self.url, self.payload())
         self.action.refresh_from_db()

@@ -202,6 +202,34 @@
             {% endfor %}
           </section>
 
+          {# N-283: accounts back from the graveyard; up to these levels the free balance completes each level #}
+          <section class="rounded-[18px] border p-3"
+                   style="border-color: rgba(219,201,167,0.88); background: rgba(255,255,255,0.74);">
+            <div class="mb-2 flex items-center gap-2">
+              <span class="inline-flex h-8 w-8 items-center justify-center rounded-2xl"
+                    style="background: rgba(95,140,78,0.12); color: var(--ik-good);">
+                <i class="bi bi-lightning-charge text-sm"></i>
+              </span>
+              <div>
+                <div class="text-[11px] font-semibold uppercase tracking-[0.16em]" style="color: var(--ik-good);">Saldo grátis</div>
+                <div class="text-xs text-muted">Contas que voltaram do cemitério.</div>
+              </div>
+            </div>
+            <div class="grid grid-cols-2 gap-2">
+              <div>
+                <label for="{{ form.free_until_sawmill.id_for_label }}" class="mb-1 block text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">Serraria até</label>
+                {{ form.free_until_sawmill }}
+                {% for error in form.free_until_sawmill.errors %}<p class="form-error mt-1"><i class="bi bi-exclamation-circle text-[10px]"></i> {{ error }}</p>{% endfor %}
+              </div>
+              <div>
+                <label for="{{ form.free_until_luxury.id_for_label }}" class="mb-1 block text-[11px] font-semibold uppercase tracking-[0.16em] text-muted">Bem de luxo até</label>
+                {{ form.free_until_luxury }}
+                {% for error in form.free_until_luxury.errors %}<p class="form-error mt-1"><i class="bi bi-exclamation-circle text-[10px]"></i> {{ error }}</p>{% endfor %}
+              </div>
+            </div>
+            <p class="mt-1 text-[11px] text-muted">Até o nível escolhido, o saldo grátis completa o nível de uma vez. Acima dele, vale a regra do job. Vazio = só a regra.</p>
+          </section>
+
           <section class="rounded-[18px] border p-3"
                    style="border-color: rgba(219,201,167,0.88); background: rgba(255,255,255,0.74);">
             <div class="mb-2 flex items-center gap-2">

@@ -2187,6 +2187,8 @@ def _custom_field_names(action_code: int) -> list[str]:
             "interval_minutes",
             "random_wait_minutes",
             "target_level",
+            "free_until_sawmill",
+            "free_until_luxury",
             "post_production_mode",
             "post_sawmill_percent",
             "post_luxury_percent",

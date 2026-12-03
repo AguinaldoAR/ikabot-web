@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 from requests.exceptions import ReadTimeout
 
 from runners.donate_loop import DonateLoopRunner
-from services.donation_automation import add_free_balance, cap_donation, is_quantity_refused
+from services.donation_automation import cap_donation, free_fast_until, is_quantity_refused, plan_with_free_balance
 
 
 class CapDonationTests(unittest.TestCase):
@@ -126,15 +126,28 @@ class NetworkRetryTests(unittest.TestCase):
 class FreeBalanceTests(unittest.TestCase):
     """N-283: an account back from the graveyard has a free donation balance; the game spends it first."""
 
-    def test_the_balance_completes_the_level_on_top_of_the_city_part(self):
-        self.assertEqual(add_free_balance(given=5_000, remaining=300_000, free=1_000_000), (300_000, 300_000))
-        self.assertEqual(add_free_balance(given=5_000, remaining=300_000, free=100_000), (105_000, 100_000))
+    def test_up_to_the_chosen_level_the_balance_completes_the_level(self):
+        # 5,000 from the cycle, the level needs 300,000, 1,000,000 free: all of it from the balance
+        self.assertEqual(plan_with_free_balance(planned=5_000, remaining=300_000, stock=0, reserved=0, cycle_amount=5_000,
+                                                free=1_000_000, fast=True), (300_000, 0, 300_000))
+        # a small balance: the balance plus the cycle's own part from the warehouse
+        self.assertEqual(plan_with_free_balance(planned=5_000, remaining=300_000, stock=50_000, reserved=0, cycle_amount=5_000,
+                                                free=100_000, fast=True), (105_000, 0, 100_000))
 
-    def test_without_balance_or_without_knowing_the_need_nothing_changes(self):
-        self.assertEqual(add_free_balance(given=5_000, remaining=300_000, free=0), (5_000, 0))
-        self.assertEqual(add_free_balance(given=5_000, remaining=0, free=900), (5_000, 900))
+    def test_above_the_level_the_job_rule_goes_on_paid_by_the_balance(self):
+        self.assertEqual(plan_with_free_balance(planned=5_000, remaining=300_000, stock=0, reserved=0, cycle_amount=5_000,
+                                                free=1_000_000, fast=False), (5_000, 0, 5_000))
 
-    def run_cycle(self, *, donation_type, free, stock, state_after=None):
+    def test_the_warehouse_part_never_touches_the_construction_reservations(self):
+        given, _carry, from_free = plan_with_free_balance(planned=9_000, remaining=300_000, stock=4_000, reserved=3_000,
+                                                          cycle_amount=9_000, free=2_000, fast=False)
+        self.assertEqual((given, from_free), (3_000, 2_000))            # 1,000 from the warehouse = 4,000 - 3,000
+
+    def test_the_level_is_chosen_per_destination(self):
+        inputs = {"free_until_sawmill": "30", "free_until_luxury": ""}
+        self.assertEqual((free_fast_until(inputs, "resource"), free_fast_until(inputs, "tradegood")), (30, 0))
+
+    def run_cycle(self, *, donation_type, free, stock, state_after=None, extra=None):
         runner = DonateLoopRunner.__new__(DonateLoopRunner)
         runner.log = MagicMock()
         runner.resolve_credentials = MagicMock(return_value={"email": "test"})
@@ -146,16 +159,23 @@ class FreeBalanceTests(unittest.TestCase):
         before = {"remaining": 300_000, "is_upgrading": False, "island_id": "77", "free_remaining": free, "level": 10, "next_level": 11}
         after = state_after or {**before, "remaining": 0, "is_upgrading": True, "finish_at_ts": 0, "free_remaining": 0}
         job = {"job_id": "j", "account_id": "a", "game_account_id": None, "inputs": {
-            "city_id": "123", "donation_type": donation_type, "donation_method": 2, "method_value": 25, "random_wait_minutes": 0}}
+            "city_id": "123", "donation_type": donation_type, "donation_method": 2, "method_value": 25, "random_wait_minutes": 0,
+            **(extra or {})}}
         with patch("runners.donate_loop.fetch_donation_project_state", side_effect=[before, after]),                 patch("runners.donate_loop.fetch_worker_baseline"),                 patch("runners.donate_loop.fetch_city_context", return_value={"tradegood_type": "2"}):
             result = runner.execute(job)
         return runner, result
 
-    def test_a_city_without_wood_still_donates_from_the_free_balance(self):
-        runner, result = self.run_cycle(donation_type="wood", free=1_000_000, stock=0)
+    def test_a_city_without_wood_completes_the_level_from_the_balance_up_to_the_chosen_level(self):
+        runner, result = self.run_cycle(donation_type="wood", free=1_000_000, stock=0, extra={"free_until_sawmill": 11})
         client = runner.get_or_login_game_client.return_value
         client.donate.assert_called_once_with(island_id="77", donation_type="resource", amount=300_000)
         self.assertEqual(result.data["free_used"], 300_000)
+
+    def test_past_the_chosen_level_only_the_job_rule_is_given(self):
+        # the island is going to level 11, the job accelerates only up to 10
+        runner, _result = self.run_cycle(donation_type="wood", free=1_000_000, stock=0, extra={"free_until_sawmill": 10})
+        runner.get_or_login_game_client.return_value.donate.assert_called_once_with(
+            island_id="77", donation_type="resource", amount=5_000)
 
     def test_the_luxury_mine_is_limited_by_the_wood_of_the_city(self):
         # a marble island: the city has wood and no marble; the mine takes wood
