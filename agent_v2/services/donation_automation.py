@@ -53,7 +53,6 @@ def build_modify_production_inputs(
 
 
 # N-130: the city's tradegood type (as the game numbers it) -> resource key
-TRADEGOOD_KEYS = {"1": "wine", "2": "marble", "3": "crystal", "4": "sulfur"}
 NO_STOCK_RETRY_SECONDS = 2 * 3600       # nothing to give now: look again in a while, not every minute
 
 
@@ -71,6 +70,24 @@ def cap_donation(*, planned: int, remaining: int, stock: int, reserved: int, cyc
     given = min(amount, available)
     carry = max(0, min(amount - given, max(0, cycle_amount)))
     return given, carry
+
+
+FREE_WAKE_JITTER_SECONDS = 5 * 60    # accounts of one island that wake at the same end of an upgrade spread out
+
+
+def add_free_balance(*, given: int, remaining: int, free: int) -> tuple[int, int]:
+    """N-283: the free donation balance (an account back from the graveyard) completes the level.
+
+    The game takes a donation from that balance first and only the rest from the warehouse, so on top of
+    what the cycle gives from the city the balance covers what the level still needs. Returns the total to
+    send and how much of it the balance pays. Without knowing what the level needs, nothing is added.
+    """
+    free = max(0, int(free or 0))
+    given = max(0, int(given or 0))
+    if free <= 0 or remaining <= 0:
+        return given, min(given, free)
+    total = max(given, min(remaining, given + free))
+    return total, min(total, free)
 
 
 def is_quantity_refused(message: str) -> bool:

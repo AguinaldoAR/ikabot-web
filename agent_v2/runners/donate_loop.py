@@ -11,9 +11,10 @@ from typing import Any
 from core.runner_registry import register_runner
 from runners.base import BaseRunner, RunnerResult
 from services.donation_automation import (
+    FREE_WAKE_JITTER_SECONDS,
     NO_STOCK_RETRY_SECONDS,
     RETRY_BUFFER_SECONDS,
-    TRADEGOOD_KEYS,
+    add_free_balance,
     build_modify_production_inputs,
     cap_donation,
     compute_due_delay,
@@ -134,7 +135,7 @@ class DonateLoopRunner(BaseRunner):
                 )
                 if scheduled_job_id:
                     next_inputs["modify_restore_finish_at_ts"] = int(before.get("finish_at_ts") or 0)
-                next_delay = compute_due_delay(base_delay, before)
+                next_delay = self._spread(compute_due_delay(base_delay, before), before)
                 self.log(
                     jid,
                     "info",
@@ -167,13 +168,16 @@ class DonateLoopRunner(BaseRunner):
                 interval_minutes=interval_minutes,
             )
             planned_amount = computed_amount + carry_over_amount
-            # N-130: never more than the city has, keeping aside what the construction plan reserved
-            resource_key = "wood" if donation_type == "resource" else TRADEGOOD_KEYS.get(str(city_context.get("tradegood_type") or ""), "")
-            stock = self._fetch_city_resources(city_id).get(resource_key, 0) if resource_key else 0
+            # N-130: never more than the city has, keeping aside what the construction plan reserved.
+            # N-283: the forest and the luxury mine both take wood.
+            resource_key = "wood"
+            stock = self._fetch_city_resources(city_id).get(resource_key, 0)
             reserved = self._reserved_for(jid, ga_id, city_id, resource_key)
             donation_amount, next_carry_over = cap_donation(
                 planned=planned_amount, remaining=before["remaining"], stock=stock, reserved=reserved, cycle_amount=computed_amount,
             )
+            free_balance = max(0, int(before.get("free_remaining") or 0))
+            donation_amount, from_free = add_free_balance(given=donation_amount, remaining=before["remaining"], free=free_balance)
 
             if donation_amount <= 0:
                 no_stock = planned_amount > 0 and stock - reserved < planned_amount
@@ -205,6 +209,7 @@ class DonateLoopRunner(BaseRunner):
                 (
                     f"Postando doacao: planejado={planned_amount:,} | efetivo={donation_amount:,} | "
                     f"estoque={stock:,} | reservado_obras={reserved:,} | "
+                    f"saldo_gratis={free_balance:,} | do_saldo_gratis={from_free:,} | "
                     f"faltava_antes={before['remaining']:,} | sobra_proximo={next_carry_over:,}"
                 ),
             )
@@ -254,7 +259,7 @@ class DonateLoopRunner(BaseRunner):
                     },
                 )
 
-            next_delay = compute_due_delay(base_delay, after)
+            next_delay = self._spread(compute_due_delay(base_delay, after), after)
             next_inputs = self._next_inputs(inputs, next_carry_over)
             if scheduled_job_id:
                 next_inputs["modify_restore_finish_at_ts"] = int(after.get("finish_at_ts") or 0)
@@ -266,6 +271,7 @@ class DonateLoopRunner(BaseRunner):
                 "info",
                 (
                     f"Ciclo concluido: cidade={city_name} | destino={target_label} | doado={donation_amount:,} "
+                    f"| do_saldo_gratis={from_free:,} | saldo_gratis_restante={max(0, int(after.get('free_remaining') or 0)):,} "
                     f"| falta_agora={after['remaining']:,} | carry_over={next_carry_over:,} | proximo_em={next_delay}s"
                 ),
             )
@@ -285,6 +291,8 @@ class DonateLoopRunner(BaseRunner):
                     "carry_over": next_carry_over,
                     "finish_at_ts": after["finish_at_ts"],
                     "modify_job_id": scheduled_job_id,
+                    "free_used": from_free,
+                    "free_left": max(0, int(after.get("free_remaining") or 0)),
                 },
             )
         except Exception as exc:
@@ -320,6 +328,15 @@ class DonateLoopRunner(BaseRunner):
                 reschedule_inputs=self._next_inputs(inputs, carry_over_amount),
                 data={"error": exc_str, "retry_delay": retry_delay},
             )
+
+    @staticmethod
+    def _spread(delay: int, project_state: dict[str, Any]) -> int:
+        """N-283: with a free balance the cycle wakes right after the upgrade ends; several accounts of the island
+        would wake together, so each one waits a few random minutes more (the first to donate starts the level,
+        the others find it upgrading)."""
+        if project_state.get("is_upgrading") and int(project_state.get("free_remaining") or 0) > 0:
+            return delay + random.randint(0, FREE_WAKE_JITTER_SECONDS)
+        return delay
 
     @staticmethod
     def _to_int(raw: Any, default: int) -> int:

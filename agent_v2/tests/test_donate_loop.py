@@ -6,7 +6,7 @@ from unittest.mock import MagicMock, patch
 from requests.exceptions import ReadTimeout
 
 from runners.donate_loop import DonateLoopRunner
-from services.donation_automation import cap_donation, is_quantity_refused
+from services.donation_automation import add_free_balance, cap_donation, is_quantity_refused
 
 
 class CapDonationTests(unittest.TestCase):
@@ -121,6 +121,54 @@ class NetworkRetryTests(unittest.TestCase):
         self.assertTrue(result.data["donation_outcome_unknown"])
         self.assertEqual(result.reschedule_inputs["carry_over_amount"], 0)
 
+
+
+class FreeBalanceTests(unittest.TestCase):
+    """N-283: an account back from the graveyard has a free donation balance; the game spends it first."""
+
+    def test_the_balance_completes_the_level_on_top_of_the_city_part(self):
+        self.assertEqual(add_free_balance(given=5_000, remaining=300_000, free=1_000_000), (300_000, 300_000))
+        self.assertEqual(add_free_balance(given=5_000, remaining=300_000, free=100_000), (105_000, 100_000))
+
+    def test_without_balance_or_without_knowing_the_need_nothing_changes(self):
+        self.assertEqual(add_free_balance(given=5_000, remaining=300_000, free=0), (5_000, 0))
+        self.assertEqual(add_free_balance(given=5_000, remaining=0, free=900), (5_000, 900))
+
+    def run_cycle(self, *, donation_type, free, stock, state_after=None):
+        runner = DonateLoopRunner.__new__(DonateLoopRunner)
+        runner.log = MagicMock()
+        runner.resolve_credentials = MagicMock(return_value={"email": "test"})
+        runner.get_or_login_game_client = MagicMock()
+        runner.save_game_client = MagicMock()
+        runner._compute_donation_amount = MagicMock(return_value=5_000)
+        runner._fetch_city_resources = MagicMock(return_value={"wood": stock, "marble": 0, "wine": 0})
+        runner._reserved_for = MagicMock(return_value=0)
+        before = {"remaining": 300_000, "is_upgrading": False, "island_id": "77", "free_remaining": free, "level": 10, "next_level": 11}
+        after = state_after or {**before, "remaining": 0, "is_upgrading": True, "finish_at_ts": 0, "free_remaining": 0}
+        job = {"job_id": "j", "account_id": "a", "game_account_id": None, "inputs": {
+            "city_id": "123", "donation_type": donation_type, "donation_method": 2, "method_value": 25, "random_wait_minutes": 0}}
+        with patch("runners.donate_loop.fetch_donation_project_state", side_effect=[before, after]),                 patch("runners.donate_loop.fetch_worker_baseline"),                 patch("runners.donate_loop.fetch_city_context", return_value={"tradegood_type": "2"}):
+            result = runner.execute(job)
+        return runner, result
+
+    def test_a_city_without_wood_still_donates_from_the_free_balance(self):
+        runner, result = self.run_cycle(donation_type="wood", free=1_000_000, stock=0)
+        client = runner.get_or_login_game_client.return_value
+        client.donate.assert_called_once_with(island_id="77", donation_type="resource", amount=300_000)
+        self.assertEqual(result.data["free_used"], 300_000)
+
+    def test_the_luxury_mine_is_limited_by_the_wood_of_the_city(self):
+        # a marble island: the city has wood and no marble; the mine takes wood
+        runner, _result = self.run_cycle(donation_type="tradegood", free=0, stock=20_000)
+        runner._reserved_for.assert_called_once_with("j", None, "123", "wood")
+        runner.get_or_login_game_client.return_value.donate.assert_called_once_with(
+            island_id="77", donation_type="tradegood", amount=5_000)
+
+    def test_accounts_with_a_balance_wake_a_few_random_minutes_after_the_upgrade(self):
+        upgrading = {"is_upgrading": True, "free_remaining": 10}
+        delays = {DonateLoopRunner._spread(1_000, upgrading) for _ in range(30)}
+        self.assertTrue(all(1_000 <= d <= 1_300 for d in delays))
+        self.assertEqual(DonateLoopRunner._spread(1_000, {"is_upgrading": True, "free_remaining": 0}), 1_000)
 
 if __name__ == "__main__":
     unittest.main()
