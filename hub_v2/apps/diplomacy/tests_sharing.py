@@ -263,6 +263,31 @@ class IPSharingTests(TestCase):
         self.assertEqual(sharing.sync_from_heartbeat(self.node),4)
         self.assertEqual(sharing.sync_from_heartbeat(self.node),0)
 
+    def test_graveyard_world_is_never_read_paired_or_offered(self):
+        # N-281: the game moves inactive accounts to "Asphodel" worlds; login works there but treaties don't exist
+        lobby = Account.objects.create(node=self.node, label="Inactive", email="inactive@example.com")
+        ghosts = [GameAccount.objects.create(account=lobby, name=name, lobby_account_id=10 + i, server_id="s590-en",
+                                             server_language="en", server_number=590) for i, name in enumerate(("Ghost", "Shade"))]
+        scope.deactivate(self.token)            # the scope lists the organization's lobbies when it starts
+        self.token = scope.activate(self.org)
+        names = {"s78-br": "Gigas", "s590-en": "Asphodel 590"}
+        with patch("apps.accounts.world_names.world_names", return_value=names):
+            self.assertEqual(sharing.request_sync(self.load(), None), 2)
+            self.assertFalse(Job.objects.filter(game_account__in=ghosts).exists())
+            self.assertEqual(sharing.request_sync(self.load(), None, force=True), 0)
+            self.assertTrue(all(row["server_id"] == "s78-br" for row in sharing.pairs(self.load())))
+            with self.assertRaisesMessage(ValueError, "cemitério"):
+                sharing.queue(ghosts[0].pk, "read")
+            user = get_user_model().objects.create_user("graveyard", password="x", is_superuser=True)
+            self.client.force_login(user)
+            page = self.client.get("/diplomacy/ip-sharing/?panel=1", HTTP_HX_REQUEST="true").content.decode()
+        self.assertIn("No cemitério", page)
+        self.assertIn("Asphodel 590", page)
+        self.assertNotIn("Ghost</strong><span class=\"ip-share-sync-world\">s590-en</span><p>", page)
+        # Without the lobby list nothing is guessed: the world is read like any other
+        with patch("apps.accounts.world_names.world_names", return_value={}):
+            self.assertEqual(sharing.playable(ghosts), ghosts)
+
     def test_six_calendar_months_handles_month_ends(self):
         from datetime import datetime, timezone as dt_timezone
         checked = datetime(2026,8,31,12,tzinfo=dt_timezone.utc)

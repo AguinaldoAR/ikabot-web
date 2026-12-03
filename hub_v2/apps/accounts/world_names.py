@@ -91,3 +91,12 @@ def world_label(server_id) -> str:
     code = str(server_id or "").strip()
     name = world_name(code)
     return f"{name} · {code}" if name else code
+
+
+GRAVEYARD_PREFIX = "asphodel"
+
+
+def is_graveyard(server_id) -> bool:
+    """N-281: inactive accounts are moved to the game's graveyard worlds ("Asphodel 590" in the lobby list): login
+    works, playing and treaties don't. Unknown when the list was never read (then False)."""
+    return world_name(server_id).casefold().startswith(GRAVEYARD_PREFIX)

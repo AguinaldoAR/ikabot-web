@@ -26,6 +26,17 @@
   </div>
 </details>
 {% endif %}
+{% if sharing_graveyard %}
+<details class="ip-share-details ip-share-graveyard">
+  <summary><span><i class="bi bi-moon"></i> No cemitério</span><span class="ip-share-details-count">{{ sharing_graveyard|length }} conta{{ sharing_graveyard|length|pluralize:"s" }} <i class="bi bi-chevron-down"></i></span></summary>
+  <div class="ip-share-connections-note">O jogo leva contas inativas para esses mundos e desfaz os acordos delas. A partilha não é consultada lá.</div>
+  <div class="ip-share-sync-list">
+    {% for ga in sharing_graveyard %}
+    <div class="ip-share-sync-item"><span class="ip-share-sync-symbol"><i class="bi bi-moon"></i></span><div><strong class="ik-pv">{{ ga.name }}</strong><span class="ip-share-sync-world">{{ ga.server_id|world }}</span></div></div>
+    {% endfor %}
+  </div>
+</details>
+{% endif %}
 {% if sharing_suggestions %}
 <details class="ip-share-details ip-share-connections">
   <summary><span><i class="bi bi-diagram-2"></i> Conexões para revisar</span><span class="ip-share-details-count">{{ sharing_suggestions|length }} <i class="bi bi-chevron-down"></i></span></summary>

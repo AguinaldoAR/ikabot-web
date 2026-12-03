@@ -12,6 +12,7 @@ from django.db.models import Max, OuterRef, Subquery
 from django.utils import timezone
 
 from apps.accounts.models import GameAccount
+from apps.accounts.world_names import is_graveyard
 from apps.jobs.models import Job
 from apps.jobs.services.eligibility import disabled_reason
 from apps.jobs.services.workflows import create_job_with_workflow
@@ -128,8 +129,15 @@ def pair_state(a, b):
     return state, {"active":"Acordo ativo", "missing":"Sem acordo", "pending":"Aguardando aceite"}.get(state, "Pedido recebido"), None
 
 
-def pairs(game_accounts):
+def playable(game_accounts):
+    """N-281: accounts outside the graveyard worlds, where the game undoes treaties and refuses the reading."""
     values = list(game_accounts)
+    graveyard = {server for server in {ga.server_id for ga in values} if is_graveyard(server)}
+    return [ga for ga in values if ga.server_id not in graveyard]
+
+
+def pairs(game_accounts):
+    values = playable(game_accounts)
     groups, names, found = defaultdict(list), {}, {}
     owned = set(GameAccount.objects.filter(account__organization_id__in={g.account.organization_id for g in values},
         server_id__in={g.server_id for g in values}).values_list("server_id", "name")) if values else set()
@@ -195,6 +203,8 @@ def queue(ga_id, mode, target_id=None, user=None, peer_id=None):
         reason = disabled_reason(ga.account, ga)
         if reason:
             raise ValueError(reason.capitalize() + ".")
+        if is_graveyard(ga.server_id):
+            raise ValueError("Esta conta está no cemitério do jogo: lá não há acordos para consultar.")
         minimum = (0, 3, 0) if mode in {"cancel","decline"} else (0, 2, 0)
         if not version_at_least(ga.account.node, minimum):
             raise ValueError("O agente desta conta precisa ser atualizado para esta ação.")
@@ -234,7 +244,7 @@ def queue(ga_id, mode, target_id=None, user=None, peer_id=None):
 
 
 def request_sync(values, user, force=False):
-    values = list(values)
+    values = playable(values)
     jobs, count = latest_jobs(values), 0
     now = timezone.now()
     # Discovery of a new character/lobby invalidates the review only in its world
@@ -285,7 +295,10 @@ def sync_from_heartbeat(node):
 
 def panel_context(user, organization):
     from apps.access_control.policy import allowed
-    values = list(accounts())
+    everyone = list(accounts())
+    values = playable(everyone)
+    kept = {ga.pk for ga in values}
+    graveyard = [ga for ga in everyone if ga.pk not in kept]
     jobs = latest_jobs(values)
     rows, suggestions, waiting = [], [], []
     busy = False
@@ -332,6 +345,7 @@ def panel_context(user, organization):
         for j in jobs.values() if j.created_at > timezone.now()-timedelta(minutes=30)
     ]}
     return {"sharing_accounts":values, "sharing_rows":rows, "sharing_suggestions":suggestions, "sharing_waiting":waiting,
+        "sharing_graveyard":graveyard,
         "sharing_counts":counts, "sharing_busy":busy, "can_manage_sharing":allowed(user,"organization.diplomacy.manage",organization),
         "sharing_old_agents":any(w["status"]=="upgrade" for w in waiting), "sharing_metadata":metadata}
 
