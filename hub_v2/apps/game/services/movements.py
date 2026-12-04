@@ -313,9 +313,9 @@ def add_job_sends(moves: dict, sends: list[dict], city_names: dict[str, str], no
             continue
         target_name = send["to_name"] or city_names.get(str(send["to_city"]), "?")
         added.append({
-            "id": "", "kind": "transport", "label": "Transportar", "icon": "bi-box-seam", "state": "Enviado pelo job", "tone": "go",
+            "id": "", "kind": "transport", "label": "Transportar", "icon": "bi-box-seam", "state": "Enviado pelo job", "tone": "job",
             "returning": False, "sailed": False, "loading": False, "pirate": False,
-            "origin": {"name": send["from_name"], "player": "", "city_id": "", "island_id": ""},
+            "origin": {"name": send["from_name"], "player": "", "city_id": str(send.get("from_city") or ""), "island_id": ""},
             "target": {"name": target_name, "player": "", "city_id": str(send["to_city"]), "island_id": ""},
             "arrives_at": int(send["arrival_ts"]), "left": left, "ships": [], "troops": [], "cargo": cargo,
             "cargo_total": sum(c["amount"] for c in cargo), "ship_count": 0, "troop_count": 0,
@@ -331,3 +331,34 @@ def add_job_sends(moves: dict, sends: list[dict], city_names: dict[str, str], no
     moves["cargo"] = [{"key": k, "name": RESOURCES.get(k, (k, ""))[0], "image": RESOURCES.get(k, ("", ""))[1], "amount": v}
                       for k, v in sorted(totals.items(), key=lambda kv: RESOURCE_ORDER.index(kv[0]) if kv[0] in RESOURCE_ORDER else 99)]
     moves["cargo_total"] = sum(totals.values())
+
+
+
+def decorate(moves: dict, own_cities: dict[str, tuple[str, int, int]], server_id: str = "") -> None:
+    """What the rows show beside the route: each city's coordinates (one's own from the panel, the others from the
+    latest dump of the world), the other player when a city is not one's own, and the cargo per merchant ship."""
+    rows = [row for group in ("hostile", "transports", "military") for row in moves.get(group) or []]
+    if not rows:
+        return
+    foreign_ids = {place["city_id"] for row in rows for place in (row["origin"], row["target"])
+                   if place["city_id"] and place["city_id"] not in own_cities}
+    coords = {city_id: (x, y) for city_id, (_name, x, y) in own_cities.items() if x or y}
+    if foreign_ids and server_id:
+        from apps.worldintel.models import WorldDump, WorldDumpCity
+
+        dump = WorldDump.objects.filter(game_account__server_id=server_id).order_by("-captured_at").first()
+        if dump:
+            for city_id, x, y in (WorldDumpCity.objects.filter(dump=dump, game_city_id__in=foreign_ids)
+                                  .values_list("game_city_id", "island__x", "island__y")):
+                coords[str(city_id)] = (x, y)
+    for row in rows:
+        for place in (row["origin"], row["target"]):
+            xy = coords.get(place["city_id"])
+            place["xy"] = f"{xy[0]}:{xy[1]}" if xy else ""
+            place["own"] = place["city_id"] in own_cities
+        other = row["target"] if not row["target"]["own"] else row["origin"] if not row["origin"]["own"] else None
+        row["other_player"] = (other or {}).get("player", "") if other and other.get("city_id") else ""
+        merchants = sum(ship["amount"] for ship in row["ships"] if ship["key"] in MERCHANT_SHIPS)
+        row["per_ship"] = row["cargo_total"] // merchants if row["cargo_total"] and merchants else 0
+    for group in ("hostile", "transports", "military"):
+        moves[f"{group}_count"] = len(moves.get(group) or [])

@@ -5,6 +5,12 @@
        eta(t, loading) { const s = Math.max(0, t - this.now); if (!s) return loading ? 'zarpou' : 'chegou';
          const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60;
          return h ? h + 'h ' + String(m).padStart(2,'0') + 'min' : m + 'min ' + String(x).padStart(2,'0') + 's'; },
+       soon(t) { const s = t - this.now; return s > 0 && s < 300; },
+       clock(t) { const d = new Date(t * 1000), today = new Date(this.now * 1000);
+         const hm = d.toLocaleTimeString('pt-BR', { hour: '2-digit', minute: '2-digit' });
+         if (d.toDateString() === today.toDateString()) return hm;
+         const tomorrow = new Date(today); tomorrow.setDate(today.getDate() + 1);
+         return (d.toDateString() === tomorrow.toDateString() ? 'amanhã ' : d.toLocaleDateString('pt-BR', { day: '2-digit', month: '2-digit' }) + ' ') + hm; },
        ago(t) { const m = Math.max(0, Math.floor((this.now - t) / 60));
          return m < 1 ? 'lido agora' : m < 60 ? 'lido há ' + m + ' min' : 'lido há ' + Math.floor(m/60) + 'h ' + String(m%60).padStart(2,'0') + 'min'; } }"
      x-init="setInterval(() => { now = Math.floor(Date.now()/1000) }, 1000)">
@@ -65,7 +71,7 @@
 
   {% if mv.hostile %}
   <section class="gm-sec">
-    <h5 class="gm-h" style="color: var(--ik-bad);"><i class="bi bi-exclamation-octagon-fill"></i> Hostis</h5>
+    <h5 class="gm-h" style="color: var(--ik-bad);"><i class="bi bi-exclamation-octagon-fill"></i> Hostis <span class="gm-hn">{{ mv.hostile_count }}</span></h5>
     <div class="gm-mvs">
       {% for row in mv.hostile %}
       <div class="gm-mv {% if row.pirate %}pirate{% else %}hostile{% endif %}">
@@ -76,20 +82,20 @@
             {% else %}
               {% if row.player_url %}<a href="{{ row.player_url }}" class="gm-mv-link ik-pv">{{ row.origin.player }}</a>{% else %}<span class="gm-city ik-pv">{{ row.origin.player|default:"?" }}</span>{% endif %}
               <span class="gm-xy">de</span>
-              {% if row.city_url %}<a href="{{ row.city_url }}" class="gm-mv-link ik-pv">{{ row.origin.name }}</a>{% else %}<span class="ik-pv">{{ row.origin.name }}</span>{% endif %}
+              {% if row.city_url %}<a href="{{ row.city_url }}" class="gm-mv-link ik-pv">{{ row.origin.name }}</a>{% else %}<span class="ik-pv">{{ row.origin.name }}</span>{% endif %}{% if row.origin.xy %}<span class="gm-xy ik-pv">[{{ row.origin.xy }}]</span>{% endif %}
             {% endif %}
-            <i class="bi bi-arrow-right gm-xy"></i> <span class="gm-city ik-pv">{{ row.target.name }}</span>
+            <i class="bi bi-arrow-right gm-xy"></i> <span class="gm-city ik-pv">{{ row.target.name }}</span>{% if row.target.xy %}<span class="gm-xy ik-pv">[{{ row.target.xy }}]</span>{% endif %}
           </p>
           <p class="gm-mv-meta"><span class="gm-mv-tag bad">{{ row.label }}</span></p>
         </div>
-        <div class="gm-mv-load">
+        <div class="gm-mv-load"><div class="gm-mv-chips">
           {% if row.pirate %}<span class="gm-chip"><i class="bi bi-people-fill"></i> tripulação</span>
           {% else %}
             {% if row.troop_count %}<span class="gm-chip" title="Tropas"><img src="{% static 'game/units/hoplita.png' %}" alt="">{{ row.troop_count|intcomma }}</span>{% endif %}
             {% if row.ship_count %}<span class="gm-chip" title="Barcos"><img src="{% static 'game/units/trieme.png' %}" alt="">{{ row.ship_count|intcomma }}</span>{% endif %}
           {% endif %}
-        </div>
-        <div class="gm-mv-eta bad"><span x-text="eta({{ row.arrives_at }})">{{ row.left|duration_human }}</span><small>chegada</small></div>
+        </div></div>
+        <div class="gm-mv-eta bad"><span x-text="eta({{ row.arrives_at }})">{{ row.left|duration_human }}</span><small>chegada · <span x-text="clock({{ row.arrives_at }})"></span></small></div>
       </div>
       {% endfor %}
     </div>
@@ -98,7 +104,7 @@
 
   {% if mv.transports %}
   <section class="gm-sec">
-    <h5 class="gm-h"><i class="bi bi-box-seam"></i> Transportes</h5>
+    <h5 class="gm-h"><i class="bi bi-box-seam"></i> Transportes <span class="gm-hn">{{ mv.transports_count }}</span></h5>
     <div class="gm-mvs">
       {% for row in mv.transports %}{% include "game/partials/movement_row.html" %}{% endfor %}
     </div>
@@ -107,7 +113,7 @@
 
   {% if mv.military %}
   <section class="gm-sec">
-    <h5 class="gm-h"><i class="bi bi-shield-shaded"></i> Tropas e frotas</h5>
+    <h5 class="gm-h"><i class="bi bi-shield-shaded"></i> Tropas e frotas <span class="gm-hn">{{ mv.military_count }}</span></h5>
     <div class="gm-mvs">
       {% for row in mv.military %}{% include "game/partials/movement_row.html" %}{% endfor %}
     </div>

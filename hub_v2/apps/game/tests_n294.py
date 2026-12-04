@@ -33,7 +33,7 @@ def _details(now):
         {"event_id": "3", "mission": "transport", "mission_text": "Transportar (em curso)", "is_own": True, "is_returning": True,
          "event_time": now + 3900, "origin": {"name": "Delfos", "cityId": 3, **me}, "target": {"name": "Esparta", "cityId": 9, **other},
          "cargo": {}, "fleet": {"transport": 12}, "troops": {}},
-        {"event_id": "4", "mission": "deployarmy", "mission_text": "Posicionar tropas (em curso)", "is_own": True, "event_time": now + 1190,
+        {"event_id": "4", "mission": "deployarmy", "mission_text": "Posicionar tropas (em curso)", "is_own": True, "event_time": now + 200,
          "origin": {"name": "Corinto", "cityId": 2, **me}, "target": {"name": "Delfos", "cityId": 3, **me},
          "cargo": {}, "fleet": {"transport": 2}, "troops": {"phalanx": 300, "swordsman": 150}},
         {"event_id": "5", "mission": "plunder", "mission_text": "Saquear", "is_hostile": True, "event_time": now + 1260,
@@ -90,6 +90,11 @@ class MovementsTabTests(TestCase):
             account=self.account, game_account=self.ga, cities=CITIES, military={},
             base_snapshot={"free_transporters": 122, "max_transporters": 171, "free_freighters": 7, "max_freighters": 10},
             movements={"captured_at": now - 240, "time_now": now - 240, "read_by": "alert", "movement_details": _details(now)})
+        import json
+        Job.objects.create(account=self.account, game_account=self.ga, node=self.node, action_code=2, status="scheduled",
+                           scheduled_for=timezone.now() + timezone.timedelta(hours=1), inputs_json=json.dumps({
+                               "sent_resources": {"crystal": 21418}, "sent_at_ts": now - 600, "eta_total_seconds": 4200,
+                               "to_city": "1", "to_city_name": "Atenas", "from_city": "3", "from_city_name": "Delfos"}))
 
     def test_the_tab_shows_every_group_and_the_city_markers(self):
         html = self.client.get("/game/").content.decode()
@@ -97,7 +102,7 @@ class MovementsTabTests(TestCase):
             out = Path(__file__).resolve().parents[2] / ".tmp_n294" / "real.html"
             out.parent.mkdir(exist_ok=True)
             out.write_text(html.replace("x-data=\"{ tab: 'cities'", "x-data=\"{ tab: 'moves'"), encoding="utf-8")
-        self.assertIn("Movimentos<span class=\"gm-tabn bad\">6</span>", html)
+        self.assertIn("Movimentos<span class=\"gm-tabn bad\">7</span>", html)      # 6 read + 1 sent by a job after the reading
         for text in ("Hostis", "Transportes", "Tropas e frotas", "Fortaleza pirata", "Kratos_BR", "A carregar", "Voltando",
                      "game/units/barco_mercante.png", "game/units/hoplita.png", "game/resources/icon_wood.png"):
             self.assertIn(text, html)
@@ -105,6 +110,10 @@ class MovementsTabTests(TestCase):
         self.assertIn("'from_name': 'Atenas (carregando)', 'amount': 45000", html)
         self.assertIn("SOB ATAQUE", html)                                        # the reading alone is enough
         self.assertIn(f"/game/movements/{self.ga.pk}/read-now/", html)
+        self.assertIn("Enviado pelo job", html)                                   # sent after the reading: the job knows it
+        self.assertIn("[50:41]", html)                                            # Atenas' coordinates
+        self.assertIn("Aliado", html)                                             # Esparta belongs to another player
+        self.assertIn("5.000</b>/barco", html)                                    # 160.000 on 32 ships
 
     def test_the_attacker_opens_his_page_when_the_dump_has_him(self):
         from apps.worldintel.models import WorldDump, WorldDumpCity, WorldDumpIsland
@@ -134,7 +143,7 @@ class MovementsTabTests(TestCase):
         Job.objects.create(account=self.account, game_account=self.ga, node=self.node, action_code=38, status="running")
         response = self._read_now()
         self.assertIn("em andamento", response["HX-Trigger"])
-        self.assertEqual(Job.objects.filter(game_account=self.ga).count(), 1)
+        self.assertEqual(Job.objects.filter(game_account=self.ga, action_code__in=(701, 38, 13)).count(), 1)
 
     def test_read_now_without_a_reader_makes_a_one_off_reading(self):
         self._read_now()
