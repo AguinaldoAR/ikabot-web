@@ -8,6 +8,7 @@ from .views import (
     ConstructionPanelView,
     DashboardHistoryView,
     DashboardView,
+    MovementsReadNowView,
     RenameCityView,
     ReorderBuildingsView,
     RunActionView,
@@ -19,6 +20,7 @@ urlpatterns = [
     path("", DashboardView.as_view(), name="dashboard"),
     path("history/", DashboardHistoryView.as_view(), name="dashboard-history"),
     path("run-action/", RunActionView.as_view(), name="run-action"),
+    path("movements/<uuid:pk>/read-now/", MovementsReadNowView.as_view(), name="movements-read-now"),   # N-294
     path("check-status-all/", CheckAllStatusView.as_view(), name="check-status-all"),
     path("rename-city/", RenameCityView.as_view(), name="rename-city"),
     path("reorder-buildings/", ReorderBuildingsView.as_view(), name="reorder-buildings"),

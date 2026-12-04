@@ -1611,6 +1611,8 @@ class MilitaryMovementsRunner(BaseRunner):
 
             movements = {
                 "captured_at":         int(time.time()),
+                "time_now":            int(advisor.get("time_now") or 0),
+                "read_by":             "advisor",
                 "has_active_battle":   bool(advisor.get("has_active_battle")),
                 "port_occupied":       bool(advisor.get("port_occupied")),
                 "eta_timestamp":       advisor.get("eta_timestamp"),

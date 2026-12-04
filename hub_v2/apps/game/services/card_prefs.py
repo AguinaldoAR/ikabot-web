@@ -43,7 +43,7 @@ MOTTO_SUGGESTIONS = (
 ACCENTS = ("#c9a227", "#8b5e34", "#5f8f3e", "#4f86b9", "#2f7f78", "#b5523b", "#8a6bb5", "#6b6b6b")
 INDICATORS = (("gold", "Ouro"), ("points", "Pontos"), ("income", "Renda/h"), ("wine", "Vinho/h"),
               ("transport", "Transportes"), ("updated", "Última atualização"))
-TABS = ("cities", "military", "buildings")
+TABS = ("cities", "military", "buildings", "moves")
 # the standard themes: Rodrigo's images (static/game/themes), each with an animation and an accent that suit it
 THEMES = {
     "classic": {"texture": "none", "label": "Clássico", "image": "", "animation": "none", "accent": ""},

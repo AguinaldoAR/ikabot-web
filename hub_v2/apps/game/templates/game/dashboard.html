@@ -205,14 +205,16 @@
             {% if card.ip_sharing_warning %}<a @click.stop href="{% url 'diplomacy:ip-sharing' %}" style="font-size:12px;color:var(--ik-gold-dark);" aria-label="Revisar partilha de IP" title="IP de saída em comum confirmado, sem acordo na última consulta"><i class="bi bi-link-45deg"></i></a>{% endif %}
             <span class="gc-tag" data-gc="tag" {% if not card.pref.tag %}hidden{% endif %} style="background: {{ card.pref.accent|default:'var(--ik-sea)' }};">{{ card.pref.tag }}</span>
             {% if card.under_attack %}
-            <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-white animate-pulse"
-                  style="background: var(--ik-bad);" title="{{ card.attack_hostile_count }} movimento(s) hostil(is)">
+            <span class="inline-flex items-center gap-1 rounded-full px-2 py-0.5 text-[10px] font-bold text-white animate-pulse cursor-pointer"
+                  style="background: var(--ik-bad);" title="{{ card.attack_hostile_count }} movimento(s) hostil(is) — ver em Movimentos"
+                  @click.stop="open = true; tab = 'moves'">
               <i class="bi bi-exclamation-triangle-fill"></i> SOB ATAQUE
             </span>
             {% endif %}
             {% if card.pirate_raids %}
-            <span class="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold text-white"
-                  style="background: #6b4f2a;" title="{{ card.pirate_raids }} assalto(s) pirata(s) a caminho: quem defende é a tripulação da Fortaleza dos Piratas">
+            <span class="inline-flex items-center gap-1 whitespace-nowrap rounded-full px-2 py-0.5 text-[10px] font-bold text-white cursor-pointer"
+                  style="background: #6b4f2a;" title="{{ card.pirate_raids }} assalto(s) pirata(s) a caminho: quem defende é a tripulação da Fortaleza dos Piratas — ver em Movimentos"
+                  @click.stop="open = true; tab = 'moves'">
               <img src="{% static 'game/buildings/piratefortress.png' %}" alt="" class="h-4 w-4 object-contain"> ASSALTO PIRATA
             </span>
             {% endif %}
@@ -321,11 +323,13 @@
               </div>
             </div>
           </span>
-          <span class="flex items-center gap-1" title="Transportes" data-gc-ind="transport" {% if "transport" not in card.pref.indicators %}data-gc-off{% endif %}>
+          <span class="flex items-center gap-1 cursor-pointer" title="Barcos mercantes livres no porto — ver em Movimentos" data-gc-ind="transport" {% if "transport" not in card.pref.indicators %}data-gc-off{% endif %}
+                @click.stop="open = true; tab = 'moves'">
             <i class="bi bi-truck"></i> {{ card.free_transporters }}/{{ card.max_transporters }}
           </span>
           {% if card.max_freighters %}
-          <span class="flex items-center gap-1" title="Cargueiros" data-gc-ind="transport" {% if "transport" not in card.pref.indicators %}data-gc-off{% endif %}>
+          <span class="flex items-center gap-1 cursor-pointer" title="Cargueiros livres no porto — ver em Movimentos" data-gc-ind="transport" {% if "transport" not in card.pref.indicators %}data-gc-off{% endif %}
+                @click.stop="open = true; tab = 'moves'">
             <i class="bi bi-truck-flatbed"></i> {{ card.free_freighters }}/{{ card.max_freighters }}
           </span>
           {% endif %}
@@ -413,6 +417,11 @@
       <button @click="tab='buildings'" :class="tab==='buildings' ? 'bg-[var(--ik-sea)] text-white' : 'text-muted hover:text-ink'"
               class="px-3 py-1 rounded text-xs font-semibold transition-colors">
         <i class="bi bi-building"></i> Construções
+      </button>
+      {# N-294 #}
+      <button @click="tab='moves'" :class="tab==='moves' ? 'bg-[var(--ik-sea)] text-white' : 'text-muted hover:text-ink'"
+              class="px-3 py-1 rounded text-xs font-semibold transition-colors whitespace-nowrap">
+        <i class="bi bi-signpost-split"></i> Movimentos{% if card.moves.count %}<span class="gm-tabn {% if card.moves.hostile %}bad{% endif %}">{{ card.moves.count }}</span>{% endif %}
       </button>
     </div>
 
@@ -964,6 +973,11 @@
       {% else %}
       <div class="gm-empty"><i class="bi bi-building"></i> Nenhum dado de construção ainda</div>
       {% endif %}
+    </div>
+
+    {# ══ TAB: Movimentos (N-294) ══ #}
+    <div x-show="tab==='moves'" x-transition>
+      {% include "game/partials/tab_movements.html" %}
     </div>
 
     </div>{# end collapsible body #}

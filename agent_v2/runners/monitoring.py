@@ -16,6 +16,7 @@ from math import ceil
 from typing import Any
 
 from core.runner_registry import register_runner
+from game_client.actions.military import movement_details_from_json
 from game_client.parsers.html_parser import GamePageParser
 from runners.base import BaseRunner, RunnerResult
 from sessions.game_session_service import LoginCooldownActive
@@ -180,6 +181,7 @@ class AlertAttacksRunner(BaseRunner):
             # N-149: a pirate raid is told apart from an attack (the hub shows and handles them differently)
             pirate_count = sum(1 for item in hostile_movements if self._movement_to_event(item, scan["time_now"])["kind"] == "pirate")
             in_transit = own_units_in_transit(scan["movements"], scan["time_now"])     # N-140
+            self._save_movements(jid, ga_id, scan)                                     # N-294: the Movimentos tab
 
             matching_events = []
             new_events = []
@@ -324,6 +326,19 @@ class AlertAttacksRunner(BaseRunner):
             return self.hub.get_snapshot(game_account_id=game_account_id)
         except Exception:
             return {}
+
+    def _save_movements(self, job_id: str, game_account_id: str, scan: dict[str, Any]) -> None:
+        """N-294: every movement this round saw (the same reading, nothing more asked of the game) goes to the hub,
+        where the panel's Movimentos tab shows it."""
+        try:
+            self.hub.update_military_movements(game_account_id, {
+                "captured_at": int(datetime.now(timezone.utc).timestamp()),
+                "time_now": int(scan.get("time_now") or 0),
+                "read_by": "alert",
+                "movement_details": movement_details_from_json(scan.get("movements") or []),
+            })
+        except Exception as exc:
+            self.log(job_id, "warn", f"Movimentos não foram salvos no hub: {exc}")
 
     def _fetch_military_advisor(self, client) -> dict[str, Any]:
         home = client.session.get(client._server_url, timeout=30).text

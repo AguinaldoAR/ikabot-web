@@ -1,0 +1,162 @@
+"""N-294 (issue #7): the Movimentos tab of the panel's account cards — every movement of the account, the city
+markers, the attacker's link, and "Ler agora" without doubling a reading."""
+import os
+import time
+from pathlib import Path
+
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test import TestCase
+from django.utils import timezone
+
+from apps.accounts.models import Account, GameAccount, Node
+from apps.game.models import AccountSnapshot
+from apps.game.services import card_prefs
+from apps.game.services.movements import account_movements
+from apps.jobs.models import Job
+from core.actions import ACTION_CATALOG
+
+CITIES = [{"id": 1, "name": "Atenas", "x": 50, "y": 41, "tradegood": 1, "buildings": []},
+          {"id": 2, "name": "Corinto", "x": 61, "y": 37, "tradegood": 4, "buildings": []},
+          {"id": 3, "name": "Delfos", "x": 63, "y": 35, "tradegood": 2, "buildings": []}]
+
+
+def _details(now):
+    me, other = {"avatarName": "Jogador"}, {"avatarName": "Aliado"}
+    return [
+        {"event_id": "1", "mission": "transport", "mission_text": "Transportar (em curso)", "is_own": True, "event_time": now + 2280,
+         "origin": {"name": "Atenas", "cityId": 1, **me}, "target": {"name": "Esparta", "cityId": 9, **other},
+         "cargo": {"wood": 120000, "marble": 40000}, "fleet": {"transport": 32}, "troops": {}},
+        {"event_id": "2", "mission": "transport", "mission_text": "Transportar (A carregar)", "is_own": True, "event_time": now + 540,
+         "origin": {"name": "Atenas", "cityId": 1, **me}, "target": {"name": "Corinto", "cityId": 2, **me},
+         "cargo": {"sulfur": 45000}, "fleet": {"transport": 3}, "troops": {}},
+        {"event_id": "3", "mission": "transport", "mission_text": "Transportar (em curso)", "is_own": True, "is_returning": True,
+         "event_time": now + 3900, "origin": {"name": "Delfos", "cityId": 3, **me}, "target": {"name": "Esparta", "cityId": 9, **other},
+         "cargo": {}, "fleet": {"transport": 12}, "troops": {}},
+        {"event_id": "4", "mission": "deployarmy", "mission_text": "Posicionar tropas (em curso)", "is_own": True, "event_time": now + 1190,
+         "origin": {"name": "Corinto", "cityId": 2, **me}, "target": {"name": "Delfos", "cityId": 3, **me},
+         "cargo": {}, "fleet": {"transport": 2}, "troops": {"phalanx": 300, "swordsman": 150}},
+        {"event_id": "5", "mission": "plunder", "mission_text": "Saquear", "is_hostile": True, "event_time": now + 1260,
+         "origin": {"name": "Esparta Negra", "avatarName": "Kratos_BR", "cityId": 77}, "target": {"name": "Atenas", "cityId": 1, **me},
+         "army_amount": 240, "fleet_amount": 40, "cargo": {}, "fleet": {}, "troops": {}},
+        {"event_id": "6", "mission": "piracyRaid", "mission_text": "Assalto", "is_hostile": True, "event_time": now + 2900,
+         "origin": {"name": "Fortaleza", "avatarName": ""}, "target": {"name": "Corinto", "cityId": 2, **me},
+         "cargo": {}, "fleet": {}, "troops": {}},
+        {"event_id": "7", "mission": "transport", "mission_text": "Transportar (em curso)", "is_own": True, "event_time": now - 60,
+         "origin": {"name": "Atenas", "cityId": 1}, "target": {"name": "Delfos", "cityId": 3}, "cargo": {"wine": 5}, "fleet": {"transport": 1}},
+    ]
+
+
+class MovementsServiceTests(TestCase):
+    def test_three_groups_and_what_each_city_sends_and_receives(self):
+        now = int(time.time())
+        moves = account_movements({"captured_at": now, "time_now": now, "movement_details": _details(now)}, [1, 2, 3])
+        self.assertEqual([r["id"] for r in moves["hostile"]], ["5", "6"])
+        self.assertEqual([r["id"] for r in moves["transports"]], ["2", "1", "3"])  # by arrival; the landed one is gone
+        self.assertEqual([r["id"] for r in moves["military"]], ["4"])
+        self.assertEqual((moves["attacks"], moves["pirates"]), (1, 1))
+        self.assertEqual(moves["cargo_total"], 205000)
+        self.assertEqual(moves["merchant_moving"], 32 + 3 + 12 + 2)
+        self.assertEqual((moves["by_city"]["1"]["hostile"], moves["by_city"]["1"]["out"]), (1, 2))
+        self.assertEqual(moves["by_city"]["2"]["in"], 1)                          # the sulfur on its way to Corinto
+        self.assertEqual(moves["by_city"]["3"]["in"], 2)                          # the troops, and the ships coming back
+        loading = moves["transports"][0]
+        self.assertEqual((loading["state"], loading["tone"]), ("A carregar", "load"))
+        self.assertEqual(moves["transports"][2]["state"], "Voltando")
+
+    def test_the_games_clock_is_brought_to_ours(self):
+        now = int(time.time())
+        data = {"captured_at": now, "time_now": now + 30, "movement_details": [
+            {"event_id": "1", "mission": "transport", "event_time": now + 630, "cargo": {"wood": 1}, "fleet": {"transport": 1}}]}
+        self.assertEqual(account_movements(data)["transports"][0]["arrives_at"], now + 600)
+
+    def test_no_reading_yet(self):
+        moves = account_movements({})
+        self.assertFalse(moves["has_reading"])
+        self.assertEqual(moves["count"], 0)
+
+
+class MovementsTabTests(TestCase):
+    def setUp(self):
+        cache.clear()
+        self.user = get_user_model().objects.create_user("rodrigo", password="x", is_staff=True)
+        self.client.force_login(self.user)
+        self.node = Node.objects.create(name="agente", transport="https")
+        self.account = Account.objects.create(node=self.node, label="Conta", email="c@example.com", password_enc="x")
+        self.ga = GameAccount.objects.create(account=self.account, lobby_account_id=1, server_id="s78-br", server_language="br",
+                                             server_number=78, name="Pantera")
+        now = int(time.time())
+        AccountSnapshot.objects.create(
+            account=self.account, game_account=self.ga, cities=CITIES, military={},
+            base_snapshot={"free_transporters": 122, "max_transporters": 171, "free_freighters": 7, "max_freighters": 10},
+            movements={"captured_at": now - 240, "time_now": now - 240, "read_by": "alert", "movement_details": _details(now)})
+
+    def test_the_tab_shows_every_group_and_the_city_markers(self):
+        html = self.client.get("/game/").content.decode()
+        if os.environ.get("N294_PREVIEW"):          # a look at the real page with the real CSS (hub_v2/.tmp_n294/real.html)
+            out = Path(__file__).resolve().parents[2] / ".tmp_n294" / "real.html"
+            out.parent.mkdir(exist_ok=True)
+            out.write_text(html.replace("x-data=\"{ tab: 'cities'", "x-data=\"{ tab: 'moves'"), encoding="utf-8")
+        self.assertIn("Movimentos<span class=\"gm-tabn bad\">6</span>", html)
+        for text in ("Hostis", "Transportes", "Tropas e frotas", "Fortaleza pirata", "Kratos_BR", "A carregar", "Voltando",
+                     "game/units/barco_mercante.png", "game/units/hoplita.png", "game/resources/icon_wood.png"):
+            self.assertIn(text, html)
+        self.assertIn("↑ 45.000", html)                                          # Corinto's sulfur cell: the cargo on its way
+        self.assertIn("'from_name': 'Atenas (carregando)', 'amount': 45000", html)
+        self.assertIn("SOB ATAQUE", html)                                        # the reading alone is enough
+        self.assertIn(f"/game/movements/{self.ga.pk}/read-now/", html)
+
+    def test_the_attacker_opens_his_page_when_the_dump_has_him(self):
+        from apps.worldintel.models import WorldDump, WorldDumpCity, WorldDumpIsland
+
+        dump = WorldDump.objects.create(account=self.account, game_account=self.ga, captured_at=timezone.now())
+        island = WorldDumpIsland.objects.create(dump=dump, island_id="5", x=1, y=1)
+        WorldDumpCity.objects.create(dump=dump, island=island, game_city_id="77", owner_id="900", owner_name="Kratos_BR",
+                                     name="Esparta Negra", type="city")
+        html = self.client.get("/game/").content.decode()
+        self.assertIn("/intel/players/detail/?dump=", html)
+        self.assertIn("owner_id=900", html)
+        self.assertIn("/intel/players/city/?city_id=77", html)
+
+    def _read_now(self):
+        return self.client.post(f"/game/movements/{self.ga.pk}/read-now/")
+
+    def test_read_now_brings_the_alert_forward(self):
+        alert = Job.objects.create(account=self.account, game_account=self.ga, node=self.node, action_code=701, status="scheduled",
+                                   scheduled_for=timezone.now() + timezone.timedelta(minutes=15), inputs_json='{"interval_minutes": 20}')
+        self.assertEqual(self._read_now().status_code, 204)
+        alert.refresh_from_db()
+        self.assertEqual((alert.status, alert.exit_code), ("cancelled", 97))
+        now_job = Job.objects.get(game_account=self.ga, action_code=701, status="queued")
+        self.assertEqual(now_job.source_job_id, alert.pk)
+
+    def test_read_now_never_doubles_a_reading(self):
+        Job.objects.create(account=self.account, game_account=self.ga, node=self.node, action_code=38, status="running")
+        response = self._read_now()
+        self.assertIn("em andamento", response["HX-Trigger"])
+        self.assertEqual(Job.objects.filter(game_account=self.ga).count(), 1)
+
+    def test_read_now_without_a_reader_makes_a_one_off_reading(self):
+        self._read_now()
+        self.assertTrue(Job.objects.filter(game_account=self.ga, action_code=13, status="queued").exists())
+
+
+class ResourceCellTests(TestCase):
+    def test_a_job_route_already_seen_by_the_reading_is_not_counted_twice(self):
+        from apps.game.services.movements import movement_routes
+
+        now = int(time.time())
+        moves = account_movements({"captured_at": now, "time_now": now, "movement_details": _details(now) + [
+            {"event_id": "8", "mission": "transport", "mission_text": "Transportar (em curso)", "event_time": now + 99,
+             "origin": {"name": 'Ro"ma<b>'}, "target": {"name": "Delfos", "cityId": 3}, "cargo": {"glass": 7}, "fleet": {"transport": 1}}]},
+            [1, 2, 3])
+        routes = movement_routes(moves)
+        self.assertEqual(routes["2"]["sulfur"][0]["from_name"], "Atenas (carregando)")
+        self.assertEqual(routes["3"]["crystal"], [{"from_name": "Romab", "amount": 7, "arrival_ts": now + 99}])   # no quotes, no tags
+
+
+class MovementsActionTests(TestCase):
+    def test_the_action_and_the_default_tab(self):
+        action = ACTION_CATALOG[38]
+        self.assertEqual((action["name"], action["recurring"], action["ready"]), ("Movimentos", True, True))
+        self.assertEqual(card_prefs.clean_settings({"default_tab": "moves"})["default_tab"], "moves")

@@ -951,6 +951,69 @@ class RecallBlockadeFleetAction(BaseAction):
         return {"ok": True, "steps": steps}
 
 
+
+def _movement_qty(raw: Any) -> int:
+    """The game writes amounts as "5.000" or "5,000"."""
+    try:
+        return int(str(raw).replace(".", "").replace(",", "").strip() or 0)
+    except Exception:
+        return 0
+
+
+def movement_details_from_json(movements_json: list) -> list[dict]:
+    """viewScriptParams.militaryAndFleetMovements of the military advisor -> one dict per movement.
+
+    Raw item: {event:{id, mission, missionIconClass, missionText, isFleetReturning}, eventTime, eventDate,
+    isHostile, isOwnArmyOrFleet, isSameAlliance, fleet:{amount, ships:[{cssClass, amount}]},
+    army:{amount, units:[{cssClass, amount}]}, resources:[{cssClass: "resource_icon wood", amount}],
+    origin:{name, avatarName, cityId, islandId}, target:{...}}. A hostile movement shows only the totals.
+    N-294: the hub panel draws every movement from this list (Movimentos tab).
+    """
+    details: list[dict] = []
+    for ev in movements_json or []:
+        if not isinstance(ev, dict):
+            continue
+        event = ev.get("event") or {}
+        cargo: dict[str, int] = {}
+        fleet: dict[str, int] = {}
+        troops: dict[str, int] = {}
+        for r in (ev.get("resources") or []):
+            if not isinstance(r, dict):
+                continue
+            cls = (r.get("cssClass") or "").split()
+            name = cls[-1] if cls else ""
+            if name and name != "resource_icon":
+                cargo[name] = _movement_qty(r.get("amount"))
+        for sh in ((ev.get("fleet") or {}).get("ships") or []):
+            cls = (sh.get("cssClass") or "") if isinstance(sh, dict) else ""
+            if cls.startswith("ship_"):
+                fleet[cls[5:]] = _movement_qty(sh.get("amount"))
+        for u in ((ev.get("army") or {}).get("units") or []):
+            cls = (u.get("cssClass") or "") if isinstance(u, dict) else ""
+            if cls:
+                troops[cls] = _movement_qty(u.get("amount"))
+        details.append({
+            "event_id":      event.get("id"),
+            "mission":       event.get("missionIconClass") or "",
+            "mission_key":   event.get("mission") or "",
+            "mission_text":  event.get("missionText") or "",
+            "is_own":        bool(ev.get("isOwnArmyOrFleet")),
+            "is_hostile":    bool(ev.get("isHostile")),
+            "is_ally":       bool(ev.get("isSameAlliance")),
+            "is_returning":  bool(event.get("isReturning")) or bool(event.get("isFleetReturning")),
+            "event_time":    ev.get("eventTime"),
+            "event_date":    ev.get("eventDate"),
+            "origin":        ev.get("origin") or {},
+            "target":        ev.get("target") or {},
+            "cargo":         cargo,
+            "fleet":         fleet,
+            "troops":        troops,
+            "army_amount":   _movement_qty((ev.get("army") or {}).get("amount")),
+            "fleet_amount":  _movement_qty((ev.get("fleet") or {}).get("amount")),
+        })
+    return details
+
+
 class FetchMilitaryAdvisorAction(BaseAction):
     """Fetch military advisor state — movements, battles, occupied ports.
 
@@ -984,10 +1047,13 @@ class FetchMilitaryAdvisorAction(BaseAction):
         except Exception:
             return {}
 
+        time_now = 0
         if data and isinstance(data[0], list) and len(data[0]) > 1:
             gd = data[0][1]
             if isinstance(gd, dict) and "actionRequest" in gd:
                 self.client._action_request = gd["actionRequest"]
+            if isinstance(gd, dict):
+                time_now = _movement_qty(gd.get("time"))   # the game's clock, for the time left of each movement
 
         template = {}
         sidebar_html = ""
@@ -1070,47 +1136,7 @@ class FetchMilitaryAdvisorAction(BaseAction):
 
         # Parse movements from JSON (militaryAndFleetMovements in viewScriptParams).
         # Estrutura: {event:{id,mission,missionText,...}, eventTime, fleet:{ships:[]}, army:{units:[]}, resources:[], origin:{}, target:{}}
-        def _qty(s):
-            try:
-                return int(str(s).replace(".","").replace(",",""))
-            except Exception:
-                return 0
-        movement_details: list[dict] = []
-        for ev in movements_json:
-            if not isinstance(ev, dict):
-                continue
-            event = ev.get("event") or {}
-            cargo: dict[str, int] = {}
-            fleet: dict[str, int] = {}
-            troops: dict[str, int] = {}
-            for r in (ev.get("resources") or []):
-                cls = (r.get("cssClass") or "").split()
-                # cssClass = "resource_icon NAME"
-                name = cls[-1] if cls else ""
-                if name and name != "resource_icon":
-                    cargo[name] = _qty(r.get("amount"))
-            for s in ((ev.get("fleet") or {}).get("ships") or []):
-                cls = s.get("cssClass") or ""
-                if cls.startswith("ship_"):
-                    fleet[cls[5:]] = _qty(s.get("amount"))
-            for u in ((ev.get("army") or {}).get("units") or []):
-                cls = u.get("cssClass") or ""
-                if cls:
-                    troops[cls] = _qty(u.get("amount"))
-            movement_details.append({
-                "event_id":      event.get("id"),
-                "mission":       event.get("missionIconClass") or "",
-                "mission_text":  event.get("missionText") or "",
-                "is_own":        bool(ev.get("isOwnArmyOrFleet")),
-                "is_returning":  bool(event.get("isReturning")) or bool(event.get("isFleetReturning")),
-                "event_time":    ev.get("eventTime"),
-                "event_date":    ev.get("eventDate"),
-                "origin":        ev.get("origin") or {},
-                "target":        ev.get("target") or {},
-                "cargo":         cargo,
-                "fleet":         fleet,
-                "troops":        troops,
-            })
+        movement_details: list[dict] = movement_details_from_json(movements_json)
 
         # Fallback: parse HTML if JSON empty (legacy code path)
         if not movement_details and movements_html:
@@ -1173,6 +1199,7 @@ class FetchMilitaryAdvisorAction(BaseAction):
             "ships_moving":        ships_moving,
             "movements":           movements,        # list of mission types
             "movement_details":    movement_details, # [{fleet_id, cargo, fleet, troops}]
+            "time_now":            time_now,
             "movements_html":      movements_html,
             "occupied_ports_html": occupied_ports_html,
         }

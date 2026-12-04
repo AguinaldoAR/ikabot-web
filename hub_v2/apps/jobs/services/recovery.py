@@ -20,6 +20,7 @@ SAFE_REQUEUE_ACTIONS = {
     5,
     6,
     10,
+    38,   # N-294: a reading of the movements, nothing is sent
     37,   # N-293: the cinema run reads the screen again, a reward already given is not asked twice
     11,
     18,

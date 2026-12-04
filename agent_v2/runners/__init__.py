@@ -19,6 +19,7 @@ from runners import (  # noqa: F401
     piracy,
     misc,
     cinema,
+    movements,
     monitoring,
     diplomacy,
     check_status,

@@ -1,0 +1,23 @@
+{% load static humanize hub_tags %}
+{# N-294: one of the account's own movements (transport, troops, fleet) — route, what it carries, when it lands #}
+<div class="gm-mv {{ row.tone }}">
+  <span class="gm-mv-ic"><i class="bi {{ row.icon }}"></i></span>
+  <div class="gm-mv-route">
+    <p class="gm-mv-who">
+      <span class="gm-city ik-pv">{{ row.origin.name }}</span>
+      <i class="bi {% if row.returning %}bi-arrow-left{% else %}bi-arrow-right{% endif %} gm-xy"></i>
+      <span class="gm-city ik-pv">{{ row.target.name }}</span>
+      {% if row.target.player and row.target.player != row.origin.player %}<span class="gm-xy ik-pv">{{ row.target.player }}</span>{% endif %}
+    </p>
+    <p class="gm-mv-meta">
+      <span class="gm-mv-tag {{ row.tone }}">{{ row.state }}</span>
+      {% if row.label != "Transportar" %}<span class="gm-xy">{{ row.label }}</span>{% endif %}
+    </p>
+  </div>
+  <div class="gm-mv-load">
+    {% for res in row.cargo %}<span class="gm-chip" title="{{ res.name }}"><img src="{% static res.image %}" alt="">{{ res.amount|intcomma }}</span>{% endfor %}
+    {% for unit in row.troops %}<span class="gm-chip" title="{{ unit.name }}"><img src="{% static unit.image %}" alt="">{{ unit.amount|intcomma }}</span>{% endfor %}
+    {% for ship in row.ships %}<span class="gm-chip ship" title="{{ ship.name }}"><img src="{% static ship.image %}" alt="">{{ ship.amount|intcomma }}</span>{% endfor %}
+  </div>
+  <div class="gm-mv-eta"><span x-text="eta({{ row.arrives_at }})">{{ row.left|duration_human }}</span><small>{% if row.returning %}retorno{% elif row.tone == "load" %}fim do carregamento{% else %}chegada{% endif %}</small></div>
+</div>

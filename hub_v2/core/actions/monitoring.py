@@ -140,6 +140,23 @@ ACTIONS = {
             {"key": "spawn_combat_monitor", "type": FIELD_BOOL, "label": "Acompanhar combates", "required": False, "default": True, "help": "A cada verificação, olha a lista de combates da conta e entrega ao hub os relatórios e rounds novos, de ataques recebidos e feitos. O hub guarda em Combates e avisa no Telegram."},
         ],
     },
+    38: {
+        "name": "Movimentos",
+        "name_en": "Movements",
+        "category": CAT_MONITORING,
+        "icon": "bi-signpost-split",
+        "runner": "movements",
+        "requires_game_session": True,
+        "recurring": True,
+        "long_running": True,
+        "ready": True,
+        "description": (
+            "Lê os movimentos da conta (transportes, tropas, frotas e hostis) para a aba Movimentos do Painel e volta "
+            "logo depois da próxima chegada. Para contas sem Alerta de Ataques: com o Alerta ativo, ele já faz essa "
+            "leitura e esta ação só espera."
+        ),
+        "inputs": [],
+    },
     34: {
         "name": "Monitor de Combate",
         "name_en": "Combat monitor",

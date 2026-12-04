@@ -27,6 +27,7 @@ from apps.game.services.kpi_history import build_history_map, clean_period
 from apps.game.services.gold import gold_income, net_gold_income
 from apps.game.services.vacation import read_vacation_state
 from apps.game.services.transit import units_in_transit
+from apps.game.services.movements import account_movements, link_hostile_players, movement_routes
 from apps.jobs.models import ConstructionResourceReservation
 
 logger = logging.getLogger(__name__)
@@ -297,6 +298,17 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                         ]
                         transit_by_city.setdefault(to_city, {})[res_key] = routes
 
+                # N-294: what the military advisor reading shows on its way to each city (transports of one's own
+                # and of others, e.g. a market buyer's ships) joins the routes; a job route of the same origin,
+                # resource and city is the same transport, so the reading's one stays
+                moves = account_movements(snapshot.movements if snapshot else {}, [city.get("id") for city in enriched_cities])
+                link_hostile_players(moves, ga.server_id)
+                for to_city, res_map in movement_routes(moves).items():
+                    for res_key, routes in res_map.items():
+                        known = {(r["from_name"]) for r in routes}
+                        kept = [r for r in transit_by_city.get(to_city, {}).get(res_key, []) if r["from_name"] not in known]
+                        transit_by_city.setdefault(to_city, {})[res_key] = routes + kept
+
                 # Inject into resource_projections
                 for ec in enriched_cities:
                     city_id_str = str(ec.get("id") or "")
@@ -399,7 +411,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
 
                 _attack_state = base.get("attack_alert_state") or {}
                 _hostile = attack_summary(_attack_state)          # N-149: a pirate raid is not an attack
-                _under_attack = _hostile["attacks"] > 0
+                _under_attack = _hostile["attacks"] > 0 or moves["attacks"] > 0      # N-294: the Movimentos reading too
                 _vacation = read_vacation_state(base)
                 account_cards.append({
                     "account": acct,
@@ -408,8 +420,8 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                     "snapshot": snapshot,
                     "base": base,
                     "under_attack": _under_attack,
-                    "pirate_raids": _hostile["pirates"],
-                    "attack_hostile_count": int(_attack_state.get("hostile_count") or 0),
+                    "pirate_raids": max(_hostile["pirates"], moves["pirates"]),
+                    "attack_hostile_count": max(int(_attack_state.get("hostile_count") or 0), len(moves["hostile"])),
                     "on_vacation": _vacation["active"],
                     "vacation_since": _vacation["since"],
                     "vacation_checked_at": _vacation["checked_at"],
@@ -449,6 +461,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                     "garrison_troops": garrison_troops,
                     "garrison_ships": garrison_ships,
                     "transit": transit,
+                    "moves": moves,
                     # the totals are one's own forces: occupiers and blockaders have their own rows, never in the sum
                     "troop_columns": [
                         {"name": name, "total": sum(row["unit_map"].get(name, 0) for city in enriched_cities for row in city.get("troop_rows", []) if row["kind"] == "own")}
