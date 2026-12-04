@@ -184,6 +184,29 @@ class SameTransportTests(TestCase):
         self.assertEqual(self._moves("Transportar (em curso)", now - 600, now)["transports"], [])     # this one landed
 
 
+class JobSendsTests(TestCase):
+    """Rodrigo: ApoloVip showed two sends in Cidades and nothing in the tab — one left after the last reading, the other
+    was read while loading."""
+
+    def test_the_tab_has_what_the_jobs_sent_and_the_job_tells_when_a_loaded_one_lands(self):
+        from apps.game.services.movements import add_job_sends
+
+        now = int(time.time())
+        moves = account_movements({"captured_at": now - 1020, "time_now": now - 1020, "movement_details": [
+            {"event_id": "1", "mission": "transport", "mission_text": "Transportar (A carregar)", "event_time": now - 237,
+             "origin": {"name": "Grand Beer", "cityId": 5}, "target": {"name": "Eita Bier Pub", "cityId": 6},
+             "cargo": {"wine": 10709}, "fleet": {"transport": 22}}]}, [5, 6])
+        add_job_sends(moves, [
+            {"from_name": "Grand Beer", "to_city": "6", "to_name": "Eita Bier Pub", "cargo": {"wine": 10709}, "arrival_ts": now + 4020},
+            {"from_name": "Eita Bier Pub", "to_city": "5", "to_name": "", "cargo": {"crystal": 21418}, "arrival_ts": now + 3000}],
+            {"5": "Grand Beer", "6": "Eita Bier Pub"})
+        rows = moves["transports"]
+        self.assertEqual([(r["origin"]["name"], r["state"], r["arrives_at"]) for r in rows],
+                         [("Eita Bier Pub", "Enviado pelo job", now + 3000), ("Grand Beer", "A caminho", now + 4020)])
+        self.assertEqual(rows[0]["target"]["name"], "Grand Beer")
+        self.assertEqual((moves["count"], moves["cargo_total"]), (2, 10709 + 21418))
+
+
 class MovementsActionTests(TestCase):
     def test_the_action_and_the_default_tab(self):
         action = ACTION_CATALOG[38]

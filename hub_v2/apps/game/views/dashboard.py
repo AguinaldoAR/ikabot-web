@@ -27,7 +27,7 @@ from apps.game.services.kpi_history import build_history_map, clean_period
 from apps.game.services.gold import gold_income, net_gold_income
 from apps.game.services.vacation import read_vacation_state
 from apps.game.services.transit import units_in_transit
-from apps.game.services.movements import account_movements, link_hostile_players, merge_routes, movement_routes
+from apps.game.services.movements import account_movements, add_job_sends, link_hostile_players, merge_routes, movement_routes
 from apps.jobs.models import ConstructionResourceReservation
 
 logger = logging.getLogger(__name__)
@@ -251,6 +251,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                 # {to_city: {res_key: {from_city: {amount, arrival_ts}}}}
                 # Aggregate multiple transports from same origin into one entry
                 transit_raw: dict = {}
+                job_sends: list = []          # N-294: the same sends, one per job, for the Movimentos tab
                 active_transports = _Job.objects.filter(
                     game_account=ga, action_code=2, status="scheduled"
                 ).values_list("inputs_json", flat=True)
@@ -266,6 +267,8 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                         if not sent or not to_city or not sent_at:
                             continue
                         arrival_ts = sent_at + eta_total
+                        job_sends.append({"from_name": from_name, "to_city": to_city,
+                                          "to_name": str(inp.get("to_city_name") or ""), "cargo": sent, "arrival_ts": arrival_ts})
                         for res_key, amount in sent.items():
                             amount = int(amount or 0)
                             if amount <= 0:
@@ -303,6 +306,7 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                 # resource and city is the same transport, so the reading's one stays
                 moves = account_movements(snapshot.movements if snapshot else {}, [city.get("id") for city in enriched_cities])
                 link_hostile_players(moves, ga.server_id)
+                add_job_sends(moves, job_sends, {str(c.get("id")): str(c.get("name") or "") for c in enriched_cities})
                 for to_city, res_map in movement_routes(moves).items():
                     for res_key, routes in res_map.items():
                         jobs = transit_by_city.get(to_city, {}).get(res_key, [])

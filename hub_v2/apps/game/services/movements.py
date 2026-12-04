@@ -289,3 +289,45 @@ def merge_routes(reading: list[dict], jobs: list[dict]) -> list[dict]:
         by_origin.pop(route["origin"], None)
         out.append({"from_name": route["from_name"], "amount": route["amount"], "arrival_ts": route["arrival_ts"]})
     return out + list(by_origin.values())
+
+
+def add_job_sends(moves: dict, sends: list[dict], city_names: dict[str, str], now=None) -> None:
+    """The transport jobs know what they sent the moment they send it; a send the last reading has not seen yet (it
+    left after the reading) joins the tab's Transportes, so the tab and the Cidades cells always agree."""
+    moment = int((now or timezone.now()).timestamp())
+    seen = {(row["origin"]["name"], row["target"]["city_id"]): row for row in moves.get("transports") or [] if not row["returning"]}
+    added = []
+    for send in sends:
+        left = int(send["arrival_ts"]) - moment
+        row = seen.get((send["from_name"], str(send["to_city"])))
+        if row is not None:
+            if row["sailed"] and left > 0:          # the reading saw it loading; the job knows when it lands
+                row.update(arrives_at=int(send["arrival_ts"]), left=left, sailed=False, state="A caminho")
+            continue
+        if left <= 0:
+            continue
+        cargo = [{"key": k, "name": RESOURCES.get(k, (k, ""))[0], "image": RESOURCES.get(k, ("", "game/resources/icon_wood.png"))[1],
+                  "amount": _int(v)} for k, v in sorted(send["cargo"].items(),
+                  key=lambda kv: RESOURCE_ORDER.index(kv[0]) if kv[0] in RESOURCE_ORDER else 99) if _int(v) > 0]
+        if not cargo:
+            continue
+        target_name = send["to_name"] or city_names.get(str(send["to_city"]), "?")
+        added.append({
+            "id": "", "kind": "transport", "label": "Transportar", "icon": "bi-box-seam", "state": "Enviado pelo job", "tone": "go",
+            "returning": False, "sailed": False, "loading": False, "pirate": False,
+            "origin": {"name": send["from_name"], "player": "", "city_id": "", "island_id": ""},
+            "target": {"name": target_name, "player": "", "city_id": str(send["to_city"]), "island_id": ""},
+            "arrives_at": int(send["arrival_ts"]), "left": left, "ships": [], "troops": [], "cargo": cargo,
+            "cargo_total": sum(c["amount"] for c in cargo), "ship_count": 0, "troop_count": 0,
+        })
+    if not added:
+        return
+    moves["transports"] = sorted((moves.get("transports") or []) + added, key=lambda row: row["arrives_at"] or 10**12)
+    moves["count"] = moves.get("count", 0) + len(added)
+    totals = {c["key"]: c["amount"] for c in moves.get("cargo") or []}
+    for row in added:
+        for res in row["cargo"]:
+            totals[res["key"]] = totals.get(res["key"], 0) + res["amount"]
+    moves["cargo"] = [{"key": k, "name": RESOURCES.get(k, (k, ""))[0], "image": RESOURCES.get(k, ("", ""))[1], "amount": v}
+                      for k, v in sorted(totals.items(), key=lambda kv: RESOURCE_ORDER.index(kv[0]) if kv[0] in RESOURCE_ORDER else 99)]
+    moves["cargo_total"] = sum(totals.values())

@@ -23,7 +23,7 @@ def _import_real(*names):
         sys.modules.update(before)
 
 
-_military, _movements = _import_real("game_client.actions.military", "runners.movements")
+_military, _movements, _monitoring = _import_real("game_client.actions.military", "runners.movements", "runners.monitoring")
 movement_details_from_json = _military.movement_details_from_json
 MovementsRunner, next_reading, alert_reads_account = (
     _movements.MovementsRunner, _movements.next_reading, _movements.alert_reads_account)
@@ -109,6 +109,20 @@ class RunnerTests(unittest.TestCase):
         result = self.run_job(runner)
         self.assertTrue(result.success)
         self.assertTrue(2_700 <= result.reschedule_seconds <= 5_400)
+
+
+class AlertTimingTests(unittest.TestCase):
+    """Rodrigo: an account with the Attack Alert showed a transport loading and then nothing for 20 min. The Alert
+    now also reads right after the next arrival or end of loading."""
+
+    def test_the_alert_saves_every_movement_and_says_when_the_next_one_lands(self):
+        runner = _monitoring.AlertAttacksRunner.__new__(_monitoring.AlertAttacksRunner)
+        runner.hub, runner.log = MagicMock(), MagicMock()
+        wait = runner._save_movements("j", "g", {"time_now": 1_800_000_000, "movements": RAW})
+        saved = runner.hub.update_military_movements.call_args.args[1]
+        self.assertEqual((saved["read_by"], len(saved["movement_details"])), ("alert", 2))
+        self.assertTrue(600 + 30 <= wait <= 600 + 120, wait)                 # the transport lands in 10 min
+        self.assertIsNone(runner._save_movements("j", "g", {"time_now": 1_800_000_000, "movements": []}))
 
 
 if __name__ == "__main__":

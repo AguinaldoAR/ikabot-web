@@ -37,15 +37,24 @@ def _int(raw: Any, default: int = 0) -> int:
         return default
 
 
-def next_reading(details: list[dict[str, Any]], now: int, rng: random.Random | None = None) -> tuple[int, str]:
-    """Seconds to the next reading and why."""
+def next_event_wait(details: list[dict[str, Any]], now: int, rng: random.Random | None = None) -> int | None:
+    """Seconds to read again right after the next movement event (an arrival, or the end of a loading, after which
+    the game tells the arrival), never sooner than 3 to 5 min; None when nothing is on its way."""
     rng = rng or random
     arrivals = [_int(item.get("event_time")) - now for item in details or [] if isinstance(item, dict)]
     arrivals = [left for left in arrivals if left > 0]
     if not arrivals:
+        return None
+    return max(min(arrivals) + rng.randint(*AFTER_ARRIVAL_SECONDS), rng.randint(*MIN_GAP_SECONDS))
+
+
+def next_reading(details: list[dict[str, Any]], now: int, rng: random.Random | None = None) -> tuple[int, str]:
+    """Seconds to the next reading and why."""
+    rng = rng or random
+    wait = next_event_wait(details, now, rng)
+    if wait is None:
         return rng.randint(*IDLE_SECONDS), "nenhum movimento"
-    wait = min(arrivals) + rng.randint(*AFTER_ARRIVAL_SECONDS)
-    return max(wait, rng.randint(*MIN_GAP_SECONDS)), "próxima chegada"
+    return wait, "próxima chegada"
 
 
 def alert_reads_account(snapshot: dict[str, Any] | None, now: float) -> bool:
