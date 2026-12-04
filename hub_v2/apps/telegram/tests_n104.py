@@ -72,6 +72,20 @@ class CinemaDigestTests(Base):
         self.assertIn("em 1 conta(s)", send.call_args.args[1])
         self.assertNotIn("Beta", send.call_args.args[1])
 
+    def test_an_account_whose_cinema_is_collected_by_the_action_leaves_the_list(self):
+        # N-293: the Cineteatro action (37) collects it -- nothing to tell
+        from apps.jobs.models import Job
+
+        Job.objects.create(account=self.account, game_account=self.beta, node=self.node, action_code=37, status="scheduled")
+        Job.objects.create(account=self.account, game_account=self.alpha, node=self.node, action_code=37, status="cancelled")
+        digests.record_cinema(self.alpha, available=True, reset_in_seconds=5 * 3600, city_name="Atenas")
+        digests.record_cinema(self.beta, available=True, reset_in_seconds=5 * 3600, city_name="Tebas")
+
+        _sent, send = self._flush(now=timezone.now() + timedelta(hours=4, minutes=1))
+        self.assertIn("em 1 conta(s)", send.call_args.args[1])
+        self.assertIn("Alpha", send.call_args.args[1])                          # its job is not running
+        self.assertNotIn("Beta", send.call_args.args[1])
+
     def test_nobody_with_a_session_sends_nothing(self):
         digests.record_cinema(self.alpha, available=False, reset_in_seconds=1800)
         sent, send = self._flush()
@@ -363,3 +377,18 @@ class IslandTextTests(TestCase):
         ])
         self.assertEqual((text, count), ("➖ Velha sumiu (era de Fulano)\n🏳 Batalha encerrada em Velha", 2))
         self.assertEqual(digests.island_changes_text(None), ("", 0))
+
+
+class CinemaActionCatalogTests(TestCase):
+    """N-293: the Cineteatro action is in Ações do Jogo, in Conta, as a loop with the form of the issue."""
+
+    def test_the_action_is_listed_with_its_form(self):
+        from core.contracts import ACTION_CATALOG, get_actions_for_ui
+
+        action = ACTION_CATALOG[37]
+        self.assertTrue(action["recurring"] and action["ready"])
+        keys = [field["key"] for field in action["inputs"]]
+        self.assertEqual(keys[:5], ["city", "collect_resource", "collect_luxury", "collect_favor", "collect_ambrosia"])
+        self.assertGreaterEqual(next(f for f in action["inputs"] if f["key"] == "video_min_seconds")["default"], 67)
+        account_group = next(group for group in get_actions_for_ui() if group["key"] == "account")
+        self.assertIn(37, [int(a["code"]) for a in account_group["actions"]])

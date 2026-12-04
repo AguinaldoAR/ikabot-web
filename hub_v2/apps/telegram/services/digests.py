@@ -24,9 +24,20 @@ LEAD = timedelta(hours=1)                 # how long before the game day turns t
 FALLBACK_DUE_HOUR_UTC = 23                # when no account reported the reset time
 
 
+def collects_cinema(game_account) -> bool:
+    """N-293: the account has the Cineteatro action running -- its sessions are collected, nothing to tell."""
+    from apps.jobs.models import Job
+
+    return Job.objects.filter(game_account=game_account, action_code=37, status__in=("scheduled", "queued", "running")).exists()
+
+
 def record_cinema(game_account, *, available: bool = True, reset_in_seconds: int = 0, city_name: str = "") -> None:
-    """Keep the latest cinema state of an account for the current game day."""
+    """Keep the latest cinema state of an account for the current game day. An account whose cinema is collected
+    by the Cineteatro action stays out of the daily message (N-293)."""
     from apps.telegram.models import DigestEntry
+
+    if available and collects_cinema(game_account):
+        available = False
 
     now = timezone.now()
     reset_at = now + timedelta(seconds=reset_in_seconds) if reset_in_seconds and reset_in_seconds > 0 else None

@@ -4,18 +4,34 @@ Mapeado por captura real (N-29): view=cinema devolve em updateTemplateData:
   - rewards: [{key, bonusId, available, nextAvailable, bonusText, title}, ...]
     (51=producao +10%/12h, 52=luxo +10%/12h, 53=favor, 54=ambrosia)
   - videoID: id da sessao atual (muda a cada abertura da tela)
-A coleta e um POST action=AdVideoRewardAction function=RequestBonus com o
-bonusId da recompensa e o videoId da tela.
+A coleta segue o que o jogo faz (issue #2, N-293; o ikabot original faz igual):
+  1. ao iniciar o video: action=AdVideoRewardAction function=requestBonus bonusId videoId
+  2. espera a duracao do video (30 a 66 s nos videos vistos)
+  3. ao terminar: function=watchVideo videoId
+So depois disso a recompensa fica available=false e o bonus e ativado.
 """
 
 from __future__ import annotations
 
+import random
 import re
-from typing import Any
+import time
+from typing import Any, Callable
 
 from ..constants import GAME_AJAX_HEADERS
 from ..exceptions import ActionError
 from .base_action import BaseAction
+
+# N-293: always longer than the longest video seen (66 s): watchVideo before the end does not count
+VIDEO_WAIT_SECONDS = (70.0, 95.0)
+
+
+def _feedbacks(payload: Any) -> list[dict[str, Any]]:
+    out: list[dict[str, Any]] = []
+    for item in payload if isinstance(payload, list) else []:
+        if isinstance(item, list) and len(item) >= 2 and item[0] == "provideFeedback" and isinstance(item[1], list):
+            out.extend(entry for entry in item[1] if isinstance(entry, dict))
+    return out
 
 
 class CinemaAction(BaseAction):
@@ -91,25 +107,19 @@ class CinemaAction(BaseAction):
                     self.client._action_request = token
         return payload
 
-    def claim(self, *, city_id: int, bonus_id: int, video_id: int, **kwargs: Any) -> dict[str, Any]:
-        """Fluxo real do cineteatro (mapeado do cinema.js):
-        watchVideo(videoId) -> requestBonus(bonusId, videoId).
-        A recompensa so e concedida apos o watchVideo registrar a sessao.
-        """
-        self._call(city_id=city_id, function="watchVideo", extra={"videoId": str(int(video_id))})
-        payload = self._call(
-            city_id=city_id,
-            function="requestBonus",
-            extra={"bonusId": str(int(bonus_id)), "videoId": str(int(video_id))},
-        )
-        feedbacks: list[dict[str, Any]] = []
-        for item in payload if isinstance(payload, list) else []:
-            if isinstance(item, list) and len(item) >= 2 and item[0] == "provideFeedback" and isinstance(item[1], list):
-                for entry in item[1]:
-                    if isinstance(entry, dict):
-                        feedbacks.append(entry)
+    def claim(self, *, city_id: int, bonus_id: int, video_id: int, wait_seconds: float | None = None,
+              sleep: Callable[[float], Any] = time.sleep, **kwargs: Any) -> dict[str, Any]:
+        """Collect one reward the way the game does: requestBonus when the video starts, wait for the video,
+        watchVideo when it ends (N-293). The video id is the one of this opening of the cinema screen."""
+        video = {"videoId": str(int(video_id)), "templateView": "cinema"}
+        started = self._call(city_id=city_id, function="requestBonus", extra={"bonusId": str(int(bonus_id)), **video})
+        waited = float(wait_seconds) if wait_seconds is not None else random.uniform(*VIDEO_WAIT_SECONDS)
+        sleep(waited)
+        ended = self._call(city_id=city_id, function="watchVideo", extra=video)
+        names = [i[0] for p in (started, ended) if isinstance(p, list) for i in p if isinstance(i, list) and i]
         return {
             "ok": True,
-            "feedbacks": feedbacks,
-            "payload_names": [i[0] for i in payload if isinstance(i, list) and i] if isinstance(payload, list) else [],
+            "feedbacks": _feedbacks(started) + _feedbacks(ended),
+            "waited_seconds": round(waited, 1),
+            "payload_names": names,
         }

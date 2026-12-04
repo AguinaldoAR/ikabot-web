@@ -503,10 +503,10 @@ class GameClient(IslandActions):
         """Troca no negociante premium. So sob confirmacao explicita — nao automatico."""
         return PremiumTraderAction(self).trade(city_id=city_id, send=send, receive=receive, displayed_price=displayed_price, position=position)
 
-    def claim_cinema_bonus(self, city_id: int, bonus_id: int, video_id: int) -> dict[str, Any]:
-        """Cineteatro: coleta uma recompensa (AdVideoRewardAction/RequestBonus)."""
+    def claim_cinema_bonus(self, city_id: int, bonus_id: int, video_id: int, **kwargs: Any) -> dict[str, Any]:
+        """Cineteatro: coleta uma recompensa (requestBonus -> espera do video -> watchVideo, N-293)."""
         action = CinemaAction(self)
-        return action.claim(city_id=city_id, bonus_id=bonus_id, video_id=video_id)
+        return action.claim(city_id=city_id, bonus_id=bonus_id, video_id=video_id, **kwargs)
 
     def get_academy_state(self, city_id: int, position: int) -> dict[str, Any]:
         """Fetch academy state for a city academy slot."""

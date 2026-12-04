@@ -2145,6 +2145,9 @@ def _custom_field_names(action_code: int) -> list[str]:
         return ["enable"]
     if int(action_code) == 6:
         return ["city", "collect_favor", "collect_fountain", "fallback_interval_hours", "reschedule_margin_minutes", "sweep_interval_hours", "sweep_before_reset_minutes"]
+    if int(action_code) == 37:   # N-293: the Cineteatro form draws every field
+        return ["city", "collect_resource", "collect_luxury", "collect_favor", "collect_ambrosia", "video_min_seconds",
+                "video_max_seconds", "pause_min_seconds", "pause_max_seconds", "next_random_minutes", "fallback_interval_hours"]
     if int(action_code) == 18:
         return ["branch_seafaring", "branch_economy", "branch_knowledge", "branch_military", "branch_mythology", "fallback_interval_minutes", "ready_margin_minutes"]
     if int(action_code) == 26:
@@ -4014,7 +4017,7 @@ class JobSubmitView(LoginRequiredMixin, View):
             return count
         else:
             single_inputs = dict(inputs)
-            if int(action_code) in {2, 6, 8, 9, 11, 811, 821, 9002} and city_choices:
+            if int(action_code) in {2, 6, 8, 9, 11, 37, 811, 821, 9002} and city_choices:
                 single_inputs["_city_choices"] = city_choices
             if int(action_code) in {8, 9, 811} and cities:
                 single_inputs["_city_objects"] = {
@@ -4054,7 +4057,7 @@ class JobSubmitView(LoginRequiredMixin, View):
             if to_city and city_map.get(to_city):
                 enriched_inputs["to_city_name"] = city_map[to_city]
             enriched_inputs.pop("_city_choices", None)
-        elif int(action_code) in {6, 11}:
+        elif int(action_code) in {6, 11, 37}:
             city_map = inputs.get("_city_choices") if isinstance(inputs.get("_city_choices"), dict) else {}
             city_id = str(enriched_inputs.get("city") or "").strip()
             if city_id and city_map.get(city_id):

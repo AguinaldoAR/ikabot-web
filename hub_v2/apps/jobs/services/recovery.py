@@ -20,6 +20,7 @@ SAFE_REQUEUE_ACTIONS = {
     5,
     6,
     10,
+    37,   # N-293: the cinema run reads the screen again, a reward already given is not asked twice
     11,
     18,
     23,
