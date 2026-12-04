@@ -1,6 +1,7 @@
 """Pirataria (N-210/N-211): the organization's piracy on one server and the month's champions."""
 from collections import Counter
 
+from django.conf import settings
 from django.contrib import messages
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import Http404
@@ -11,6 +12,15 @@ from django.views import View
 
 from . import services
 from .models import PiracyMember, PiracyMonth, PiracyRoute, PiracyTarget
+
+
+class PageSwitchMixin:
+    """N-292: the page can be switched off (settings.PIRACY_PLAN_PAGE) -- then it does not exist."""
+
+    def dispatch(self, request, *args, **kwargs):
+        if not settings.PIRACY_PLAN_PAGE:
+            raise Http404()
+        return super().dispatch(request, *args, **kwargs)
 
 
 def _base(request) -> str:
@@ -68,7 +78,7 @@ def _best_odds(rows, able) -> list[dict]:
     return sorted(out, key=lambda o: -o["chance"])[:6]
 
 
-class TargetSearchView(LoginRequiredMixin, View):
+class TargetSearchView(PageSwitchMixin, LoginRequiredMixin, View):
     """GET /pirataria/alvos/?server=&q= — cities with piracy from Inteligência, to pick a target (HTMX)."""
 
     def get(self, request):
@@ -78,7 +88,7 @@ class TargetSearchView(LoginRequiredMixin, View):
                                                                        "can_run": _can_run(request), "q": request.GET.get("q", "")})
 
 
-class PiracyView(LoginRequiredMixin, View):
+class PiracyView(PageSwitchMixin, LoginRequiredMixin, View):
     def get(self, request):
         server = _server(request)
         data = services.overview(server) if server else {"rows": [], "ranking": [], "raids": []}

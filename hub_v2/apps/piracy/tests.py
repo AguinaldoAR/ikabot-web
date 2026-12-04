@@ -8,7 +8,7 @@ from datetime import datetime, timedelta
 from unittest.mock import patch
 
 from django.contrib.auth import get_user_model
-from django.test import TestCase
+from django.test import TestCase, override_settings
 from django.utils import timezone
 
 from apps.accounts.models import Account, GameAccount, Node
@@ -27,6 +27,7 @@ def _fortress_city(i):
              "buildings": [{"building": "pirateFortress", "level": 10, "position": 17}, {"building": "palace", "level": 3}]}]
 
 
+@override_settings(PIRACY_PLAN_PAGE=True)
 class Base(TestCase):
     LOBBIES = (("grande", 6), ("medio", 3), ("pequeno", 1))
 
@@ -678,3 +679,16 @@ class TreeTests(Base):
         self.assertIn("Corrente de hoje", page)
         self.assertIn("recolhe", page)
         self.assertIn(small[0].name, page)
+
+
+class PageSwitchTests(Base):
+    """N-292: with the page off there is no menu item and the page does not exist; the plan's agent API is untouched."""
+
+    def test_switched_off_the_page_answers_404_and_leaves_the_menu(self):
+        with self.settings(PIRACY_PLAN_PAGE=False):
+            self.assertEqual(self.client.get("/pirataria/").status_code, 404)
+            self.assertEqual(self.client.get("/pirataria/alvos/?server=s1-br&q=x").status_code, 404)
+            self.assertEqual(self.client.post("/pirataria/", {"action": "plan", "server": "s1-br"}).status_code, 404)
+            self.assertNotIn('href="/pirataria/"', self.client.get("/").content.decode())
+        self.assertEqual(self.client.get("/pirataria/").status_code, 200)
+        self.assertIn('href="/pirataria/"', self.client.get("/").content.decode())

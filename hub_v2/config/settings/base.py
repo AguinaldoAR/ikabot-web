@@ -346,6 +346,9 @@ MANUAL_GATEWAY_PORT = os.environ.get("MANUAL_GATEWAY_PORT", "").strip()
 # to YouTube, not to Gameforge; the game and the bonus stay on the account proxy).
 # "false" brings back the N-146 block for every account.
 MANUAL_CINEMA_YOUTUBE = os.environ.get("MANUAL_CINEMA_YOUTUBE", "true").strip().lower() in ("1", "true", "yes")
+# N-292: the Pirataria page (the month's plan) is off -- no menu item, /pirataria/ answers 404. The agent API stays:
+# with no open plan every account plays by its own piracy job. "true" brings the page back.
+PIRACY_PLAN_PAGE = os.environ.get("PIRACY_PLAN_PAGE", "false").strip().lower() in ("1", "true", "yes")
 
 CELERY_BROKER_URL = REDIS_URL
 CELERY_RESULT_BACKEND = REDIS_URL
