@@ -9,7 +9,9 @@
       <span class="gm-city ik-pv">{{ row.target.name }}</span>{% if row.target.xy %}<span class="gm-xy ik-pv">[{{ row.target.xy }}]</span>{% endif %}
     </p>
     <p class="gm-mv-meta">
-      <span class="gm-mv-tag {{ row.tone }}">{{ row.state }}</span>
+      {% if row.job_url and row.tone == "job" %}<a href="{{ row.job_url }}" class="gm-mv-tag job" title="{{ row.job_label }}"><i class="bi bi-robot"></i>&nbsp;{{ row.state }}</a>
+      {% else %}<span class="gm-mv-tag {{ row.tone }}">{{ row.state }}</span>{% endif %}
+      {% if row.job_url and row.tone != "job" %}<a href="{{ row.job_url }}" class="gm-mv-tag job" title="{{ row.job_label }}"><i class="bi bi-robot"></i>&nbsp;Job</a>{% endif %}
       {% if row.label != "Transportar" %}<span class="gm-xy">{{ row.label }}</span>{% endif %}
       {% if row.other_player %}<span class="gm-mv-other ik-pv" title="Cidade de outro jogador"><i class="bi bi-person"></i> {{ row.other_player }}</span>{% endif %}
     </p>

@@ -111,6 +111,7 @@ class MovementsTabTests(TestCase):
         self.assertIn("SOB ATAQUE", html)                                        # the reading alone is enough
         self.assertIn(f"/game/movements/{self.ga.pk}/read-now/", html)
         self.assertIn("Enviado pelo job", html)                                   # sent after the reading: the job knows it
+        self.assertRegex(html, r'<a href="/jobs/[0-9a-f-]{36}/" class="gm-mv-tag job" title="[^"]+"><i class="bi bi-robot"></i>&nbsp;Enviado pelo job</a>')
         self.assertIn("[50:41]", html)                                            # Atenas' coordinates
         self.assertIn("Aliado", html)                                             # Esparta belongs to another player
         self.assertIn("5.000</b>/barco", html)                                    # 160.000 on 32 ships
@@ -206,13 +207,17 @@ class JobSendsTests(TestCase):
              "origin": {"name": "Grand Beer", "cityId": 5}, "target": {"name": "Eita Bier Pub", "cityId": 6},
              "cargo": {"wine": 10709}, "fleet": {"transport": 22}}]}, [5, 6])
         add_job_sends(moves, [
-            {"from_name": "Grand Beer", "to_city": "6", "to_name": "Eita Bier Pub", "cargo": {"wine": 10709}, "arrival_ts": now + 4020},
-            {"from_name": "Eita Bier Pub", "to_city": "5", "to_name": "", "cargo": {"crystal": 21418}, "arrival_ts": now + 3000}],
+            {"from_name": "Grand Beer", "to_city": "6", "to_name": "Eita Bier Pub", "cargo": {"wine": 10709}, "arrival_ts": now + 4020,
+             "job_url": "/jobs/a/", "job_label": "Distribuir vinho"},
+            {"from_name": "Eita Bier Pub", "to_city": "5", "to_name": "", "cargo": {"crystal": 21418}, "arrival_ts": now + 3000,
+             "job_url": "/jobs/b/", "job_label": "Transportar"}],
             {"5": "Grand Beer", "6": "Eita Bier Pub"})
         rows = moves["transports"]
         self.assertEqual([(r["origin"]["name"], r["state"], r["arrives_at"]) for r in rows],
                          [("Eita Bier Pub", "Enviado pelo job", now + 3000), ("Grand Beer", "A caminho", now + 4020)])
         self.assertEqual(rows[0]["target"]["name"], "Grand Beer")
+        # Rodrigo: a transport the bot sent stays marked as the job's, also after the reading sees it
+        self.assertEqual([(r["job_url"], r["job_label"]) for r in rows], [("/jobs/b/", "Transportar"), ("/jobs/a/", "Distribuir vinho")])
         self.assertEqual((moves["count"], moves["cargo_total"]), (2, 10709 + 21418))
 
 

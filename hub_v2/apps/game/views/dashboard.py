@@ -252,10 +252,14 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                 # Aggregate multiple transports from same origin into one entry
                 transit_raw: dict = {}
                 job_sends: list = []          # N-294: the same sends, one per job, for the Movimentos tab
-                active_transports = _Job.objects.filter(
+                active_transports = list(_Job.objects.filter(
                     game_account=ga, action_code=2, status="scheduled"
-                ).values_list("inputs_json", flat=True)
-                for raw in active_transports:
+                ).values_list("id", "inputs_json", "source_job_id"))
+                # N-294: the job that sent each transport, named after the one that created it (an automation) when any
+                from core.actions import ACTION_CATALOG as _CATALOG
+                _source_codes = dict(_Job.objects.filter(id__in={s for _i, _r, s in active_transports if s})
+                                     .values_list("id", "action_code"))
+                for job_pk, raw, source_pk in active_transports:
                     try:
                         inp = _json.loads(raw or "{}")
                         sent = inp.get("sent_resources") or {}
@@ -267,8 +271,10 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                         if not sent or not to_city or not sent_at:
                             continue
                         arrival_ts = sent_at + eta_total
+                        job_label = str((_CATALOG.get(_source_codes.get(source_pk, 2)) or {}).get("name") or "Transportar")
                         job_sends.append({"from_name": from_name, "from_city": str(inp.get("from_city") or ""), "to_city": to_city,
-                                          "to_name": str(inp.get("to_city_name") or ""), "cargo": sent, "arrival_ts": arrival_ts})
+                                          "to_name": str(inp.get("to_city_name") or ""), "cargo": sent, "arrival_ts": arrival_ts,
+                                          "job_url": reverse("jobs:job-detail", args=[job_pk]), "job_label": job_label})
                         for res_key, amount in sent.items():
                             amount = int(amount or 0)
                             if amount <= 0:

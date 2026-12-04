@@ -299,8 +299,11 @@ def add_job_sends(moves: dict, sends: list[dict], city_names: dict[str, str], no
     added = []
     for send in sends:
         left = int(send["arrival_ts"]) - moment
+        job = {"job_url": str(send.get("job_url") or ""), "job_label": str(send.get("job_label") or "Transportar")}
         row = seen.get((send["from_name"], str(send["to_city"])))
         if row is not None:
+            if job["job_url"] and not row.get("job_url"):
+                row.update(job)                     # the reading's row is this job's transport
             if row["sailed"] and left > 0:          # the reading saw it loading; the job knows when it lands
                 row.update(arrives_at=int(send["arrival_ts"]), left=left, sailed=False, state="A caminho")
             continue
@@ -318,7 +321,7 @@ def add_job_sends(moves: dict, sends: list[dict], city_names: dict[str, str], no
             "origin": {"name": send["from_name"], "player": "", "city_id": str(send.get("from_city") or ""), "island_id": ""},
             "target": {"name": target_name, "player": "", "city_id": str(send["to_city"]), "island_id": ""},
             "arrives_at": int(send["arrival_ts"]), "left": left, "ships": [], "troops": [], "cargo": cargo,
-            "cargo_total": sum(c["amount"] for c in cargo), "ship_count": 0, "troop_count": 0,
+            "cargo_total": sum(c["amount"] for c in cargo), "ship_count": 0, "troop_count": 0, **job,
         })
     if not added:
         return
