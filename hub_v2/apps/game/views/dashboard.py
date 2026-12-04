@@ -27,7 +27,7 @@ from apps.game.services.kpi_history import build_history_map, clean_period
 from apps.game.services.gold import gold_income, net_gold_income
 from apps.game.services.vacation import read_vacation_state
 from apps.game.services.transit import units_in_transit
-from apps.game.services.movements import account_movements, link_hostile_players, movement_routes
+from apps.game.services.movements import account_movements, link_hostile_players, merge_routes, movement_routes
 from apps.jobs.models import ConstructionResourceReservation
 
 logger = logging.getLogger(__name__)
@@ -305,9 +305,8 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                 link_hostile_players(moves, ga.server_id)
                 for to_city, res_map in movement_routes(moves).items():
                     for res_key, routes in res_map.items():
-                        known = {(r["from_name"]) for r in routes}
-                        kept = [r for r in transit_by_city.get(to_city, {}).get(res_key, []) if r["from_name"] not in known]
-                        transit_by_city.setdefault(to_city, {})[res_key] = routes + kept
+                        jobs = transit_by_city.get(to_city, {}).get(res_key, [])
+                        transit_by_city.setdefault(to_city, {})[res_key] = merge_routes(routes, jobs)
 
                 # Inject into resource_projections
                 for ec in enriched_cities:

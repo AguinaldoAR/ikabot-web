@@ -151,11 +151,16 @@ def account_movements(movements: dict | None, own_city_ids=(), now=None) -> dict
             continue
         arrives_at = _int(item.get("event_time")) - offset
         left = arrives_at - moment
-        if left <= 0:
-            continue                                  # it landed after the reading: no longer on its way
         kind, label, icon = _mission(item)
         returning = bool(item.get("is_returning"))
         state, tone = _state(str(item.get("mission_text") or ""), returning)
+        sailed = False
+        if left <= 0:
+            if tone != "load":
+                continue                              # it landed after the reading: no longer on its way
+            # while loading, the game's time is the end of the loading, not the arrival: past it, the ships sailed and
+            # the arrival comes with the next reading
+            sailed, state, tone, arrives_at, left = True, "Zarpou", "go", 0, 0
         ships = [_ship(k, _int(v)) for k, v in (item.get("fleet") or {}).items() if _int(v) > 0]
         troops = [_troop(k, _int(v)) for k, v in (item.get("troops") or {}).items() if _int(v) > 0]
         cargo = [{"key": k, "name": RESOURCES.get(k, (k, ""))[0], "image": RESOURCES.get(k, ("", "game/resources/icon_wood.png"))[1],
@@ -169,6 +174,7 @@ def account_movements(movements: dict | None, own_city_ids=(), now=None) -> dict
             "ship_count": sum(s["amount"] for s in ships) or _int(item.get("fleet_amount")),
             "troop_count": sum(t["amount"] for t in troops) or _int(item.get("army_amount")),
             "pirate": kind == "piracyraid",
+            "sailed": sailed, "loading": tone == "load" or sailed,
         }
         if item.get("is_hostile"):
             hostile.append(row)
@@ -258,11 +264,28 @@ def movement_routes(moves: dict) -> dict:
         if row["returning"] or not row["target"]["city_id"]:
             continue
         # the cell renders the routes as a JS literal inside an HTML attribute: a foreign city name never brings quotes or tags
-        name = re.sub(r"[\"'<>\&`]", "", row["origin"]["name"]) + (" (carregando)" if row["tone"] == "load" else "")
+        origin = re.sub(r"[\"'<>\&`]", "", row["origin"]["name"])
+        name = origin + (" (zarpou)" if row["sailed"] else " (carregando)" if row["tone"] == "load" else "")
         for res in row["cargo"]:
             key = PANEL_RESOURCE.get(res["key"])
             if not key:
                 continue
             out.setdefault(row["target"]["city_id"], {}).setdefault(key, []).append(
-                {"from_name": name, "amount": res["amount"], "arrival_ts": row["arrives_at"]})
+                {"from_name": name, "amount": res["amount"], "arrival_ts": row["arrives_at"],
+                 "origin": origin, "loading": row["loading"]})
     return out
+
+
+def merge_routes(reading: list[dict], jobs: list[dict]) -> list[dict]:
+    """One resource cell's routes: the reading's and the transport jobs'. The same transport (same origin) shows once:
+    the reading's while sailing (the game's own arrival); the job's while the reading only saw it loading (the game
+    then gives the end of the loading, not the arrival). Only text and numbers go out: the cell writes them as JS."""
+    by_origin = {route["from_name"]: route for route in jobs}
+    out = []
+    for route in reading:
+        job = by_origin.get(route["origin"])
+        if job is not None and route["loading"]:
+            continue                                   # the job knows the arrival
+        by_origin.pop(route["origin"], None)
+        out.append({"from_name": route["from_name"], "amount": route["amount"], "arrival_ts": route["arrival_ts"]})
+    return out + list(by_origin.values())

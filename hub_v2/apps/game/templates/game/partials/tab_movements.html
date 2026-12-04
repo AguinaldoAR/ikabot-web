@@ -2,7 +2,7 @@
 {# N-294 (issue #7): every movement of the account — hostile, transports, troops and fleets #}
 {% with mv=card.moves %}
 <div class="gm-tab" x-data="{ now: Math.floor(Date.now()/1000),
-       eta(t) { const s = Math.max(0, t - this.now); if (!s) return 'chegou';
+       eta(t, loading) { const s = Math.max(0, t - this.now); if (!s) return loading ? 'zarpou' : 'chegou';
          const h = Math.floor(s/3600), m = Math.floor(s%3600/60), x = s%60;
          return h ? h + 'h ' + String(m).padStart(2,'0') + 'min' : m + 'min ' + String(x).padStart(2,'0') + 's'; },
        ago(t) { const m = Math.max(0, Math.floor((this.now - t) / 60));

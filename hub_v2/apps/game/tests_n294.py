@@ -142,8 +142,8 @@ class MovementsTabTests(TestCase):
 
 
 class ResourceCellTests(TestCase):
-    def test_a_job_route_already_seen_by_the_reading_is_not_counted_twice(self):
-        from apps.game.services.movements import movement_routes
+    def test_the_cell_gets_the_cargo_on_its_way_with_safe_names(self):
+        from apps.game.services.movements import merge_routes, movement_routes
 
         now = int(time.time())
         moves = account_movements({"captured_at": now, "time_now": now, "movement_details": _details(now) + [
@@ -152,7 +152,36 @@ class ResourceCellTests(TestCase):
             [1, 2, 3])
         routes = movement_routes(moves)
         self.assertEqual(routes["2"]["sulfur"][0]["from_name"], "Atenas (carregando)")
-        self.assertEqual(routes["3"]["crystal"], [{"from_name": "Romab", "amount": 7, "arrival_ts": now + 99}])   # no quotes, no tags
+        self.assertEqual(merge_routes(routes["3"]["crystal"], []),
+                         [{"from_name": "Romab", "amount": 7, "arrival_ts": now + 99}])     # no quotes, no tags, only text and numbers
+
+
+class SameTransportTests(TestCase):
+    """Rodrigo saw Grand Beer -> Eita Bier Pub twice in the wine cell: once from the transport job, once from a reading
+    that caught the ships still loading."""
+
+    def _moves(self, mission_text, event_time, now):
+        return account_movements({"captured_at": now, "time_now": now, "movement_details": [
+            {"event_id": "1", "mission": "transport", "mission_text": mission_text, "event_time": event_time,
+             "origin": {"name": "Grand Beer", "cityId": 5}, "target": {"name": "Eita Bier Pub", "cityId": 6},
+             "cargo": {"wine": 10709}, "fleet": {"transport": 22}}]}, [5, 6])
+
+    def test_a_load_seen_by_the_reading_gives_way_to_the_job_that_knows_the_arrival(self):
+        from apps.game.services.movements import merge_routes, movement_routes
+
+        now = int(time.time())
+        job = [{"from_name": "Grand Beer", "amount": 10709, "arrival_ts": now + 4020}]
+        for text, at in (("Transportar (A carregar)", now + 60), ("Transportar (A carregar)", now - 600)):
+            reading = movement_routes(self._moves(text, at, now))["6"]["wine"]
+            self.assertEqual(merge_routes(reading, job), job)
+        sailing = movement_routes(self._moves("Transportar (em curso)", now + 3900, now))["6"]["wine"]
+        self.assertEqual(merge_routes(sailing, job), [{"from_name": "Grand Beer", "amount": 10709, "arrival_ts": now + 3900}])
+
+    def test_past_the_end_of_the_loading_the_ships_sailed_not_arrived(self):
+        now = int(time.time())
+        row = self._moves("Transportar (A carregar)", now - 600, now)["transports"][0]
+        self.assertEqual((row["state"], row["sailed"], row["arrives_at"]), ("Zarpou", True, 0))
+        self.assertEqual(self._moves("Transportar (em curso)", now - 600, now)["transports"], [])     # this one landed
 
 
 class MovementsActionTests(TestCase):

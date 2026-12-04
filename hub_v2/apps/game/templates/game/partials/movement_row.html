@@ -19,5 +19,9 @@
     {% for unit in row.troops %}<span class="gm-chip" title="{{ unit.name }}"><img src="{% static unit.image %}" alt="">{{ unit.amount|intcomma }}</span>{% endfor %}
     {% for ship in row.ships %}<span class="gm-chip ship" title="{{ ship.name }}"><img src="{% static ship.image %}" alt="">{{ ship.amount|intcomma }}</span>{% endfor %}
   </div>
-  <div class="gm-mv-eta"><span x-text="eta({{ row.arrives_at }})">{{ row.left|duration_human }}</span><small>{% if row.returning %}retorno{% elif row.tone == "load" %}fim do carregamento{% else %}chegada{% endif %}</small></div>
+  {% if row.sailed %}
+  <div class="gm-mv-eta"><span>a caminho</span><small>chegada na próxima leitura</small></div>
+  {% else %}
+  <div class="gm-mv-eta"><span x-text="eta({{ row.arrives_at }}, {% if row.tone == 'load' %}true{% else %}false{% endif %})">{{ row.left|duration_human }}</span><small>{% if row.returning %}retorno{% elif row.tone == "load" %}fim do carregamento{% else %}chegada{% endif %}</small></div>
+  {% endif %}
 </div>

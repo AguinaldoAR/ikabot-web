@@ -667,7 +667,7 @@
                     <span style="font-size:10px;font-family:monospace;color:#2d6e2d;font-weight:bold;"
                           x-text="'+' + new Intl.NumberFormat('pt-BR').format(route.amount)"></span>
                     <span style="font-size:9px;color:#5a4a2a;"
-                          x-text="etaSecs(route.arrival_ts) > 0 ? fmtHours(etaSecs(route.arrival_ts)/3600) : '✓ chegando'"></span>
+                          x-text="!route.arrival_ts ? 'a caminho' : etaSecs(route.arrival_ts) > 0 ? fmtHours(etaSecs(route.arrival_ts)/3600) : '✓ chegando'"></span>
                   </div>
                 </template>
               </div>
