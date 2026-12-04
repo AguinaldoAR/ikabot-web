@@ -16,7 +16,6 @@ from math import ceil
 from typing import Any
 
 from core.runner_registry import register_runner
-from game_client.actions.military import movement_details_from_json
 from game_client.parsers.html_parser import GamePageParser
 from runners.base import BaseRunner, RunnerResult
 from sessions.game_session_service import LoginCooldownActive
@@ -331,6 +330,8 @@ class AlertAttacksRunner(BaseRunner):
         """N-294: every movement this round saw (the same reading, nothing more asked of the game) goes to the hub,
         where the panel's Movimentos tab shows it."""
         try:
+            from game_client.actions.military import movement_details_from_json
+
             self.hub.update_military_movements(game_account_id, {
                 "captured_at": int(datetime.now(timezone.utc).timestamp()),
                 "time_now": int(scan.get("time_now") or 0),
