@@ -261,16 +261,18 @@ def movement_routes(moves: dict) -> dict:
     of the panel's resource cell (the "↑" under the stock and the list in its tooltip)."""
     out: dict = {}
     for row in moves.get("transports") or []:
-        if row["returning"] or not row["target"]["city_id"]:
+        # a returning transport lands at its origin, with whatever it brings back (a purchase on the market)
+        dest, source = (row["origin"], row["target"]) if row["returning"] else (row["target"], row["origin"])
+        if not dest["city_id"]:
             continue
         # the cell renders the routes as a JS literal inside an HTML attribute: a foreign city name never brings quotes or tags
-        origin = re.sub(r"[\"'<>\&`]", "", row["origin"]["name"])
+        origin = re.sub(r"[\"'<>\&`]", "", source["name"])
         name = origin + (" (zarpou)" if row["sailed"] else " (carregando)" if row["tone"] == "load" else "")
         for res in row["cargo"]:
             key = PANEL_RESOURCE.get(res["key"])
             if not key:
                 continue
-            out.setdefault(row["target"]["city_id"], {}).setdefault(key, []).append(
+            out.setdefault(dest["city_id"], {}).setdefault(key, []).append(
                 {"from_name": name, "amount": res["amount"], "arrival_ts": row["arrives_at"],
                  "origin": origin, "loading": row["loading"]})
     return out

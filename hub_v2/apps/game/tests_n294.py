@@ -91,7 +91,10 @@ class MovementsTabTests(TestCase):
             base_snapshot={"free_transporters": 122, "max_transporters": 171, "free_freighters": 7, "max_freighters": 10},
             movements={"captured_at": now - 240, "time_now": now - 240, "read_by": "alert", "movement_details": _details(now)})
         import json
+        # the chain of a distribution: Distribuir Recursos (root) -> the send -> the follow-up that waits for the arrival
+        self.root = Job.objects.create(account=self.account, game_account=self.ga, node=self.node, action_code=3, status="finished")
         Job.objects.create(account=self.account, game_account=self.ga, node=self.node, action_code=2, status="scheduled",
+                           root_job_id=self.root.pk,
                            scheduled_for=timezone.now() + timezone.timedelta(hours=1), inputs_json=json.dumps({
                                "sent_resources": {"crystal": 21418}, "sent_at_ts": now - 600, "eta_total_seconds": 4200,
                                "to_city": "1", "to_city_name": "Atenas", "from_city": "3", "from_city_name": "Delfos"}))
@@ -111,7 +114,8 @@ class MovementsTabTests(TestCase):
         self.assertIn("SOB ATAQUE", html)                                        # the reading alone is enough
         self.assertIn(f"/game/movements/{self.ga.pk}/read-now/", html)
         self.assertIn("Enviado pelo job", html)                                   # sent after the reading: the job knows it
-        self.assertRegex(html, r'<a href="/jobs/[0-9a-f-]{36}/" class="gm-mv-tag job" title="[^"]+"><i class="bi bi-robot"></i>&nbsp;Enviado pelo job</a>')
+        # Rodrigo: the link opens the job the transport came from, not the follow-up waiting for the arrival
+        self.assertIn(f'<a href="/jobs/{self.root.pk}/" class="gm-mv-tag job" title="Distribuir Recursos"><i class="bi bi-robot"></i>&nbsp;Enviado pelo job</a>', html)
         self.assertIn("[50:41]", html)                                            # Atenas' coordinates
         self.assertIn("Aliado", html)                                             # Esparta belongs to another player
         self.assertIn("5.000</b>/barco", html)                                    # 160.000 on 32 ships
@@ -164,6 +168,19 @@ class ResourceCellTests(TestCase):
         self.assertEqual(routes["2"]["sulfur"][0]["from_name"], "Atenas (carregando)")
         self.assertEqual(merge_routes(routes["3"]["crystal"], []),
                          [{"from_name": "Romab", "amount": 7, "arrival_ts": now + 99}])     # no quotes, no tags, only text and numbers
+
+    def test_a_purchase_coming_back_counts_in_its_own_city(self):
+        """Rodrigo: Ituiutaba <- Zen Fone1, Trocar(Comprar), 19.600 coming back, and no ↑ in Ituiutaba."""
+        from apps.game.services.movements import movement_routes
+
+        now = int(time.time())
+        moves = account_movements({"captured_at": now, "time_now": now, "movement_details": [
+            {"event_id": "9", "mission": "trade", "mission_text": "Trocar(Comprar) (de regresso)", "event_time": now + 2459,
+             "is_own": True, "is_returning": True, "origin": {"name": "Ituiutaba", "cityId": 7},
+             "target": {"name": "Zen Fone1", "avatarName": "Zena22", "cityId": 900}, "cargo": {"marble": 19600},
+             "fleet": {"transport": 40}}]}, [7])
+        self.assertEqual(movement_routes(moves)["7"]["marble"][0]["from_name"], "Zen Fone1")
+        self.assertEqual(movement_routes(moves)["7"]["marble"][0]["amount"], 19600)
 
 
 class SameTransportTests(TestCase):

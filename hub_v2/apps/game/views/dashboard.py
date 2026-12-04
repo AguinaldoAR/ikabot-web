@@ -254,12 +254,13 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                 job_sends: list = []          # N-294: the same sends, one per job, for the Movimentos tab
                 active_transports = list(_Job.objects.filter(
                     game_account=ga, action_code=2, status="scheduled"
-                ).values_list("id", "inputs_json", "source_job_id"))
-                # N-294: the job that sent each transport, named after the one that created it (an automation) when any
+                ).values_list("id", "inputs_json", "root_job_id", "source_job_id"))
+                # N-294: the job each transport came from — the first of its chain (an automation such as Distribuir
+                # Recursos, or the send itself), not the follow-up that waits for the arrival
                 from core.actions import ACTION_CATALOG as _CATALOG
-                _source_codes = dict(_Job.objects.filter(id__in={s for _i, _r, s in active_transports if s})
-                                     .values_list("id", "action_code"))
-                for job_pk, raw, source_pk in active_transports:
+                _origin_pk = {pk: root or source or pk for pk, _r, root, source in active_transports}
+                _origin_codes = dict(_Job.objects.filter(id__in=set(_origin_pk.values())).values_list("id", "action_code"))
+                for job_pk, raw, _root, _source in active_transports:
                     try:
                         inp = _json.loads(raw or "{}")
                         sent = inp.get("sent_resources") or {}
@@ -271,10 +272,11 @@ class DashboardView(LoginRequiredMixin, TemplateView):
                         if not sent or not to_city or not sent_at:
                             continue
                         arrival_ts = sent_at + eta_total
-                        job_label = str((_CATALOG.get(_source_codes.get(source_pk, 2)) or {}).get("name") or "Transportar")
+                        origin_pk = _origin_pk[job_pk] if _origin_pk[job_pk] in _origin_codes else job_pk
+                        job_label = str((_CATALOG.get(_origin_codes.get(origin_pk, 2)) or {}).get("name") or "Transportar")
                         job_sends.append({"from_name": from_name, "from_city": str(inp.get("from_city") or ""), "to_city": to_city,
                                           "to_name": str(inp.get("to_city_name") or ""), "cargo": sent, "arrival_ts": arrival_ts,
-                                          "job_url": reverse("jobs:job-detail", args=[job_pk]), "job_label": job_label})
+                                          "job_url": reverse("jobs:job-detail", args=[origin_pk]), "job_label": job_label})
                         for res_key, amount in sent.items():
                             amount = int(amount or 0)
                             if amount <= 0:
