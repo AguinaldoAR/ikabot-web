@@ -243,6 +243,17 @@ class PagesTests(TestCase):
         self.assertIn("203.0.113.28", self.client.get("/proxy/?full=1").content.decode())
         self.assertNotIn("203.0.113.118", self.client.get("/proxy/?tab=free").content.decode())
 
+    def test_filters_and_actions_only_redraw_the_board(self):
+        html = self.client.get("/proxy/").content.decode()
+        self.assertIn('id="px-board" hx-target="#px-board" hx-select="#px-board"', html)
+        self.assertIn('hx-get="/proxy/?tab=free&amp;org=&amp;lobby="', html)
+        self.assertNotIn("location.reload", html)
+        partial = self.client.get("/proxy/?tab=parked", HTTP_HX_REQUEST="true").content.decode()
+        self.assertIn('id="px-board"', partial)
+        response = self.client.post(f"/proxy/{self.p2.pk}/delete/")
+        self.assertNotIn("HX-Redirect", response)
+        self.assertIn("proxyTableRefresh", response["HX-Trigger"])
+
     def test_release_from_the_page(self):
         response = self.client.post(f"/proxy/{self.p1.pk}/release/")
         self.assertEqual(response.status_code, 204)

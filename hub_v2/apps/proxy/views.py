@@ -108,8 +108,8 @@ class ProxyDeleteView(LoginRequiredMixin, View):
         proxy.delete()
 
         resp = HttpResponse(status=204)
-        resp["HX-Trigger"] = _htmx_toast(f"Proxy {label} excluído.")
-        resp["HX-Redirect"] = str(reverse_lazy("proxy:list"))
+        resp["HX-Trigger"] = json.dumps({"toast": {"type": "success", "message": f"Proxy {label} excluído."},
+                                         "proxyTableRefresh": True})
         return resp
 
 

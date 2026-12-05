@@ -74,6 +74,8 @@
   @media (max-width: 760px) { .px-hide { display:none; } .px-hist { padding-left:12px !important; } .px-alert { grid-template-columns:40px minmax(0,1fr); } .px-alert > a { grid-column: 1 / -1; justify-self:start; } }
 </style>
 
+{# N-298: only this part is redrawn (filters, tabs, after an action), the rest of the page stays #}
+<div id="px-board" hx-target="#px-board" hx-select="#px-board" hx-swap="outerHTML" hx-push-url="true">
 <div class="px-head ik-responsive-header">
   <div>
     <h1>Proxies</h1>
@@ -86,7 +88,7 @@
       </button>
       <div x-show="filterOpen" x-cloak @click.away="filterOpen = false" class="filter-panel right-0"
            x-transition:enter="transition ease-out duration-150" x-transition:enter-start="opacity-0 scale-95" x-transition:enter-end="opacity-100 scale-100">
-        <form method="get" class="grid grid-cols-1 gap-3">
+        <form method="get" hx-get="{{ request.path }}" class="grid grid-cols-1 gap-3">
           <input type="hidden" name="tab" value="{{ tab }}">{% if full %}<input type="hidden" name="full" value="1">{% endif %}
           <div>
             <label class="filter-panel-label" for="px-org">Organização</label>
@@ -112,14 +114,15 @@
       </div>
     </div>
     {% if can_see_full %}
-    <a class="px-switch {% if full %}on{% endif %}" hx-boost="false" role="switch" aria-checked="{% if full %}true{% else %}false{% endif %}"
+    <a class="px-switch {% if full %}on{% endif %}" role="switch"
+       hx-get="{{ request.path }}?tab={{ tab }}&amp;org={{ org|urlencode }}&amp;lobby={{ lobby|urlencode }}{% if not full %}&amp;full=1{% endif %}" aria-checked="{% if full %}true{% else %}false{% endif %}"
        href="{{ request.path }}?tab={{ tab }}&amp;org={{ org|urlencode }}&amp;lobby={{ lobby|urlencode }}{% if not full %}&amp;full=1{% endif %}"><span class="k"></span> IP completo</a>
     {% endif %}
     <a href="{% url 'proxy:create' %}" class="btn btn-secondary btn-sm"><i class="bi bi-plus-lg"></i> Novo Proxy</a>
     <button type="button" class="btn btn-secondary btn-sm" title="Testar todos os proxies ativos"
             onclick="openConfirm({title: 'Testar todos os proxies', message: 'Testar todos os proxies ativos? Falhas serão inativadas e nós reatribuídos automaticamente.', style: 'primary', confirmLabel: 'Testar', onConfirm: () => htmx.ajax('POST', '{% url "proxy:test-all" %}', { swap: 'none' })})">
       <i class="bi bi-lightning-charge"></i> Testar Todos</button>
-    <button hx-post="{% url 'proxy:sync' %}" hx-swap="none" hx-indicator="#sync-spinner" class="btn btn-secondary btn-sm relative" title="Sincronizar com Webshare.io">
+    <button hx-post="{% url 'proxy:sync' %}" hx-swap="none" hx-push-url="false" hx-indicator="#sync-spinner" class="btn btn-secondary btn-sm relative" title="Sincronizar com Webshare.io">
       <span id="sync-spinner" class="htmx-indicator absolute inset-0 flex items-center justify-center bg-white/70 rounded"><i class="bi bi-arrow-repeat animate-spin text-xs"></i></span>
       <i class="bi bi-arrow-repeat"></i> Sincronizar Webshare</button>
   </div>
@@ -175,7 +178,7 @@
   <h3><i class="bi bi-hdd-network"></i> Proxies <small>clique numa linha para ver os endereços que ele já teve</small></h3>
   <div class="px-chips">
     {% for key, label, count in tabs %}
-    <a class="px-chip {% if tab == key %}on{% endif %}" href="?tab={{ key }}&amp;org={{ org|urlencode }}&amp;lobby={{ lobby|urlencode }}{% if full %}&amp;full=1{% endif %}">{{ label }} <b>{{ count }}</b></a>
+    <a class="px-chip {% if tab == key %}on{% endif %}" hx-get="{{ request.path }}?tab={{ key }}&amp;org={{ org|urlencode }}&amp;lobby={{ lobby|urlencode }}{% if full %}&amp;full=1{% endif %}" href="?tab={{ key }}&amp;org={{ org|urlencode }}&amp;lobby={{ lobby|urlencode }}{% if full %}&amp;full=1{% endif %}">{{ label }} <b>{{ count }}</b></a>
     {% endfor %}
   </div>
   <div style="overflow-x:auto;">
@@ -239,10 +242,15 @@
   </div>
 </div>
 
+</div>
+
 <script>
   if (!window.__pxRefresh) {
     window.__pxRefresh = true;
-    window.addEventListener('proxyTableRefresh', function () { if (location.pathname.indexOf('/proxy') === 0) location.reload(); });
+    window.addEventListener('proxyTableRefresh', function () {
+      if (!document.getElementById('px-board')) return;
+      htmx.ajax('GET', location.pathname + location.search, { target: '#px-board', select: '#px-board', swap: 'outerHTML' });
+    });
   }
 </script>
 {% endblock %}
