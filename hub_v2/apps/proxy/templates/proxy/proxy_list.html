@@ -71,10 +71,13 @@
   .px-switch.on .k { background:var(--ik-sea, #4f86b9); }
   .px-switch.on .k::after { left:16px; }
   .px-do { display:flex; gap:4px; justify-content:flex-end; }
+  #px-table .px-t { transition:opacity .12s; }
+  #px-table.htmx-request .px-t { opacity:.5; }
   @media (max-width: 760px) { .px-hide { display:none; } .px-hist { padding-left:12px !important; } .px-alert { grid-template-columns:40px minmax(0,1fr); } .px-alert > a { grid-column: 1 / -1; justify-self:start; } }
 </style>
 
-{# N-298: only this part is redrawn (filters, tabs, after an action), the rest of the page stays #}
+{# N-298: filters and actions redraw the board, the tabs only the table; the wrappers hold the height so the page does not jump #}
+<div class="px-hold">
 <div id="px-board" hx-target="#px-board" hx-select="#px-board" hx-swap="outerHTML" hx-push-url="true">
 <div class="px-head ik-responsive-header">
   <div>
@@ -174,11 +177,12 @@
 </div>
 {% endif %}
 
-<div class="px-card">
+<div class="px-hold">
+<div id="px-table" class="px-card">
   <h3><i class="bi bi-hdd-network"></i> Proxies <small>clique numa linha para ver os endereços que ele já teve</small></h3>
   <div class="px-chips">
     {% for key, label, count in tabs %}
-    <a class="px-chip {% if tab == key %}on{% endif %}" hx-get="{{ request.path }}?tab={{ key }}&amp;org={{ org|urlencode }}&amp;lobby={{ lobby|urlencode }}{% if full %}&amp;full=1{% endif %}" href="?tab={{ key }}&amp;org={{ org|urlencode }}&amp;lobby={{ lobby|urlencode }}{% if full %}&amp;full=1{% endif %}">{{ label }} <b>{{ count }}</b></a>
+    <a class="px-chip {% if tab == key %}on{% endif %}" hx-target="#px-table" hx-select="#px-table" hx-indicator="#px-table" onclick="pxChip(this)" hx-get="{{ request.path }}?tab={{ key }}&amp;org={{ org|urlencode }}&amp;lobby={{ lobby|urlencode }}{% if full %}&amp;full=1{% endif %}" href="?tab={{ key }}&amp;org={{ org|urlencode }}&amp;lobby={{ lobby|urlencode }}{% if full %}&amp;full=1{% endif %}">{{ label }} <b>{{ count }}</b></a>
     {% endfor %}
   </div>
   <div style="overflow-x:auto;">
@@ -241,7 +245,9 @@
   </table>
   </div>
 </div>
+</div>
 
+</div>
 </div>
 
 <script>
@@ -251,6 +257,38 @@
       if (!document.getElementById('px-board')) return;
       htmx.ajax('GET', location.pathname + location.search, { target: '#px-board', select: '#px-board', swap: 'outerHTML' });
     });
+    // the clicked tab lights up at once, before the answer arrives
+    window.pxChip = function (chip) {
+      chip.parentNode.querySelectorAll('.px-chip.on').forEach(function (c) { c.classList.remove('on'); });
+      chip.classList.add('on');
+    };
+    // a shorter list would pull the page up: the wrapper keeps only the height still on screen,
+    // and gives it back as the user scrolls up
+    var held = [];
+    function need(hold) {
+      var box = hold.firstElementChild;
+      var own = box ? box.offsetHeight : 0;
+      var rest = document.documentElement.scrollHeight - hold.offsetHeight;
+      return Math.max(own, window.scrollY + window.innerHeight - rest);
+    }
+    document.addEventListener('htmx:beforeSwap', function (e) {
+      var t = e.detail.target;
+      if (!t || (t.id !== 'px-board' && t.id !== 'px-table')) return;
+      var hold = t.parentElement;
+      hold.style.minHeight = hold.offsetHeight + 'px';
+      if (held.indexOf(hold) < 0) held.push(hold);
+    });
+    function fit() {
+      held = held.filter(function (hold) {
+        if (!hold.isConnected) return false;
+        var h = need(hold);
+        if (h <= hold.firstElementChild.offsetHeight) { hold.style.minHeight = ''; return false; }
+        hold.style.minHeight = h + 'px';
+        return true;
+      });
+    }
+    document.addEventListener('htmx:afterSettle', fit);
+    window.addEventListener('scroll', function () { if (held.length) fit(); }, { passive: true });
   }
 </script>
 {% endblock %}
