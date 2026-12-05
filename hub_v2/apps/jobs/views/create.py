@@ -2370,6 +2370,8 @@ def _job_form_context(form, action_meta, action_code, ga, cities, request=None, 
         "game_account": ga,
         "cities": cities,
         "construction_buildings": _construction_building_ui(),
+        # N-299: when the resources shown on the city cards were read
+        "construction_snapshot_at": getattr(snapshot, "updated_at", None),
         "custom_field_names": _custom_field_names(action_code),
         "shrine_ui": _shrine_form_context(cities),
         "daily_login_ui": _daily_login_form_context(snapshot, cities),

@@ -13,6 +13,7 @@
        selectedCardKeys: [],
        mode: 'upgrade',
        targetLevel: '',
+       levels: {},
        buildingQuery: '',
        selectedCategory: 'all',
        planJson: '[]',
@@ -72,6 +73,7 @@
        setMode(nextMode) {
          this.mode = nextMode;
          this.selectedCardKeys = [];
+         this.levels = {};
          this.syncPlan();
        },
        buildingCards() {
@@ -191,6 +193,31 @@
          const keys = new Set(this.buildingCards().filter(c => this.buildingCategory(c.building_id) === cat).map(c => String(c.card_key)));
          return this.selectedCardKeys.filter(k => keys.has(k)).length;
        },
+       // N-299: a building with its own level uses it; the others follow the plan's target
+       ownLevel(card) {
+         return Number(this.levels[String(card.card_key)] || 0);
+       },
+       levelOf(card) {
+         return this.ownLevel(card) || Number(this.targetLevel || 0);
+       },
+       setLevel(card, value) {
+         const key = String(card.card_key);
+         const level = Number(value || 0);
+         const next = { ...this.levels };
+         if (level >= 1) next[key] = level; else delete next[key];
+         this.levels = next;
+         this.syncPlan();
+       },
+       ownCount() {
+         return this.selectedCardKeys.filter(key => Number(this.levels[key] || 0) >= 1).length;
+       },
+       shortAmount(value) {
+         const n = Number(value || 0);
+         if (n >= 1000000) return `${(n / 1000000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}M`;
+         if (n >= 10000) return `${Math.round(n / 1000)}k`;
+         if (n >= 1000) return `${(n / 1000).toLocaleString('pt-BR', { maximumFractionDigits: 1 })}k`;
+         return String(n);
+       },
        cardPayload(card) {
          if (!card) return null;
          return {
@@ -200,38 +227,39 @@
            building_name: card.name,
            building_position: this.mode === 'upgrade' ? String(card.position || '') : '',
            mode: this.mode,
-           target_level: Number(this.targetLevel || 0),
+           target_level: this.levelOf(card),
            slot_types: this.mode === 'new' ? (card.slot_types || []) : [],
            preferred_position: this.mode === 'new' ? String(card.position || '') : '',
          };
        },
        planSteps() {
-         const level = Number(this.targetLevel || 0);
-         if (!level || level < 1) return [];
          return this.buildingCards()
-           .filter(card => this.selectedCardKeys.includes(String(card.card_key)))
+           .filter(card => this.selectedCardKeys.includes(String(card.card_key)) && this.levelOf(card) >= 1)
            .map(card => this.cardPayload(card))
            .filter(Boolean);
        },
+       missingLevel() {
+         return this.buildingCards().filter(card => this.selectedCardKeys.includes(String(card.card_key)) && this.levelOf(card) < 1).length;
+       },
        previewRows() {
          const grouped = {};
-         for (const step of this.planSteps()) {
-           const key = String(step.city_id);
-           if (!grouped[key]) {
-             grouped[key] = { city_id: key, city_name: step.city_name, names: [] };
-           }
-           grouped[key].names.push(step.building_name);
+         for (const card of this.buildingCards()) {
+           if (!this.selectedCardKeys.includes(String(card.card_key)) || this.levelOf(card) < 1) continue;
+           const key = String(card.city_id);
+           if (!grouped[key]) grouped[key] = { city_id: key, city_name: card.city_name, items: [] };
+           grouped[key].items.push({
+             key: String(card.card_key), name: card.name, level: this.levelOf(card),
+             own: this.ownLevel(card) >= 1, from: this.mode === 'upgrade' ? card.current_level : 0,
+           });
          }
-         return Object.values(grouped).map(row => ({
-           city_id: row.city_id,
-           city_name: row.city_name,
-           buildings_label: row.names.join(', '),
-         }));
+         return Object.values(grouped);
        },
        summaryText() {
          const steps = this.planSteps();
          if (!steps.length) return 'Selecione cidades, prédios e o nível alvo.';
-         return `${this.selectedCityIds.length} cidade(s) · ${this.selectedCardKeys.length} seleção(ões) · ${steps.length} etapa(s)`;
+         const own = this.ownCount();
+         const missing = this.missingLevel();
+         return `${this.selectedCityIds.length} cidade(s) · ${steps.length} etapa(s)` + (own ? ` · ${own} nível próprio` : '') + (missing ? ` · ${missing} sem nível` : '');
        },
        syncPlan() {
          this.planJson = JSON.stringify(this.planSteps());
@@ -254,9 +282,9 @@
     <div class="flex flex-col gap-3 md:flex-row md:items-end md:justify-between">
       <div class="max-w-2xl">
         <div class="text-[11px] font-semibold uppercase tracking-[0.18em]" style="color: var(--ik-sea);">Plano em lote</div>
-        <div class="mt-1 text-sm font-semibold text-ink">Selecione várias cidades, vários prédios e um nível alvo único</div>
+        <div class="mt-1 text-sm font-semibold text-ink">Selecione cidades, prédios e o nível alvo</div>
         <p class="mt-1 text-xs leading-relaxed text-muted">
-          O plano gera uma etapa para cada combinação válida entre cidades e prédios selecionados.
+          Prédio com nível próprio usa o dele; os outros seguem o nível alvo.
         </p>
       </div>
       <div class="rounded-full border px-3 py-1.5 text-[11px] font-medium"
@@ -273,6 +301,7 @@
           <div>
             <div class="text-[11px] font-semibold uppercase tracking-[0.16em]" style="color: var(--ik-sea);">Cidades</div>
             <div class="mt-1 text-sm font-semibold text-ink">Escolha onde o plano vai rodar</div>
+            {% if construction_snapshot_at %}<div class="mt-0.5 text-[11px] text-muted"><i class="bi bi-clock"></i> recursos lidos {{ construction_snapshot_at|date:"d/m H:i" }}</div>{% endif %}
           </div>
           <div class="flex items-center gap-3">
             <button type="button" class="rounded-full border px-3 py-1.5 text-[11px] font-medium"
@@ -333,6 +362,18 @@
                         <span x-text="`${(city.available_new_buildings || []).length} novos`"></span>
                       </span>
                     </div>
+                    {# N-299: what the city has right now (last reading of the account) #}
+                    <div class="mt-2" style="display:grid; grid-template-columns:repeat(5, minmax(0, 1fr)); gap:4px;">
+                      <template x-for="res in (city.resources || [])" :key="`construction-res-${city.id}-${res.key}`">
+                        <span class="flex flex-col items-center px-0.5 py-0.5" style="border-radius:6px;"
+                              :style="'border-radius:6px;' + (city.storage_capacity && res.amount >= city.storage_capacity
+                                ? 'background: rgba(169,68,66,0.12);' : 'background: rgba(255,255,255,0.7);')"
+                              :title="`${res.label}: ${Number(res.amount || 0).toLocaleString('pt-BR')}` + (city.storage_capacity ? ` de ${Number(city.storage_capacity).toLocaleString('pt-BR')}` : '')">
+                          <img :src="res.icon" :alt="res.label" class="h-3.5 w-3.5 object-contain">
+                          <span class="text-[10px] font-semibold leading-tight text-ink" x-text="shortAmount(res.amount)"></span>
+                        </span>
+                      </template>
+                    </div>
                   </div>
                 </div>
               </div>
@@ -353,7 +394,7 @@
             </span>
             <div>
               <div class="text-[11px] font-semibold uppercase tracking-[0.16em]" style="color: var(--ik-sea);">Aplicação</div>
-              <div class="text-xs text-muted">Um alvo único para tudo</div>
+              <div class="text-xs text-muted">Alvo geral · nível próprio no prédio</div>
             </div>
           </div>
           <div class="grid grid-cols-2 gap-2">
@@ -377,7 +418,7 @@
           <div class="mt-3">
             <label class="form-label text-xs mb-1 block">Nível alvo</label>
             <input type="number" min="1" max="86" class="form-input" x-model="targetLevel" @input="syncPlan()">
-            <p class="mt-1 text-[11px] text-muted">Todos os prédios selecionados irão para esse nível.</p>
+            <p class="mt-1 text-[11px] text-muted">Prédios sem nível próprio vão para esse nível.</p>
           </div>
         </section>
 
@@ -560,11 +601,11 @@
             {# Cards da categoria #}
             <div class="grid grid-cols-2 gap-2 xl:grid-cols-4">
               <template x-for="card in group.cards" :key="`building-${card.card_key}`">
-                <button type="button"
-                        class="text-left rounded-[14px] border px-3 py-2.5 transition-all hover:translate-y-[-1px]"
-                        :style="selectedCardKeys.includes(String(card.card_key))
-                          ? `border-color: ${group.color}; background: ${group.bg}; box-shadow: 0 6px 20px ${group.color}22;`
-                          : 'border-color: rgba(219,201,167,0.9); background: rgba(255,255,255,0.84);'"
+                <div class="rounded-[14px] border transition-all hover:translate-y-[-1px]"
+                     :style="selectedCardKeys.includes(String(card.card_key))
+                       ? `border-color: ${group.color}; background: ${group.bg}; box-shadow: 0 6px 20px ${group.color}22;`
+                       : 'border-color: rgba(219,201,167,0.9); background: rgba(255,255,255,0.84);'">
+                <button type="button" class="block w-full text-left px-3 py-2.5"
                         @click="toggleCard(card.card_key)">
                   <div class="flex items-start gap-2">
                     <template x-if="card.icon">
@@ -593,6 +634,23 @@
                     </div>
                   </div>
                 </button>
+                <div class="flex items-center gap-1.5 px-3 pb-2" style="margin-top:-4px;" x-show="selectedCardKeys.includes(String(card.card_key))" x-cloak>
+                  <span class="text-[10px] font-semibold uppercase tracking-[0.08em]"
+                        :style="ownLevel(card) ? 'color: #7a4f12;' : 'color: #8a7b66;'">nível</span>
+                  <input type="number" min="1" max="86" inputmode="numeric"
+                         class="w-14 border px-1.5 py-0.5 text-xs text-center"
+                         :style="'border-radius:6px;' + (ownLevel(card)
+                           ? 'border-color: rgba(185,120,40,0.6); background: rgba(201,156,78,0.16); color: #7a4f12; font-weight: 700;'
+                           : 'border-color: rgba(219,201,167,0.9); background: rgba(255,255,255,0.9);')"
+                         :placeholder="targetLevel || '—'"
+                         :value="levels[String(card.card_key)] || ''"
+                         :aria-label="`Nível de ${card.name} em ${card.city_name}`"
+                         @input="setLevel(card, $event.target.value)">
+                  <span class="text-[10px] text-muted" x-text="ownLevel(card) ? 'próprio' : 'alvo'"></span>
+                  <button type="button" class="ml-auto text-[10px] text-muted hover:text-ink" title="Voltar ao nível alvo"
+                          x-show="ownLevel(card)" @click="setLevel(card, '')"><i class="bi bi-x-lg"></i></button>
+                </div>
+                </div>
               </template>
             </div>
           </div>
@@ -613,11 +671,11 @@
         <div>
           <div class="text-[11px] font-semibold uppercase tracking-[0.16em]" style="color: var(--ik-sea);">Como vai ficar</div>
           <div class="mt-1 text-sm font-semibold text-ink">Resumo do lote gerado</div>
-          <div class="mt-1 text-[11px] text-muted">Cada cidade selecionada recebe todos os prédios marcados no mesmo nível alvo.</div>
+          <div class="mt-1 text-[11px] text-muted"><b style="color: var(--ik-gold-dark);">dourado</b> = nível próprio do prédio</div>
         </div>
         <div class="rounded-full border px-3 py-1.5 text-[11px] font-medium"
              style="border-color: rgba(79,134,185,0.20); color: var(--ik-sea); background: rgba(79,134,185,0.08);"
-             x-text="targetLevel ? `Nível alvo ${targetLevel}` : 'Defina o nível alvo'"></div>
+             x-text="targetLevel ? `Nível alvo ${targetLevel}` : (ownCount() ? 'Só níveis próprios' : 'Defina o nível alvo')"></div>
       </div>
 
       <div class="mt-3 grid grid-cols-1 gap-2 lg:grid-cols-2" x-show="previewRows().length">
@@ -625,7 +683,17 @@
           <div class="rounded-[16px] border px-3 py-3"
                style="border-color: rgba(219,201,167,0.88); background: rgba(255,255,255,0.74);">
             <div class="text-sm font-semibold text-ink" x-text="row.city_name"></div>
-            <div class="mt-1 text-[11px] leading-relaxed text-muted" x-text="row.buildings_label"></div>
+            <div class="mt-1.5 flex flex-wrap gap-1">
+              <template x-for="item in row.items" :key="`construction-preview-item-${item.key}`">
+                <span class="inline-flex items-center gap-1 rounded-full border px-2 py-0.5 text-[11px]"
+                      :style="item.own
+                        ? 'border-color: rgba(185,120,40,0.45); background: rgba(201,156,78,0.14); color: #7a4f12;'
+                        : 'border-color: rgba(219,201,167,0.9); background: rgba(255,255,255,0.8); color: #5b4a36;'">
+                  <span x-text="item.name"></span>
+                  <b x-text="item.from ? `${item.from} → ${item.level}` : `→ ${item.level}`"></b>
+                </span>
+              </template>
+            </div>
           </div>
         </template>
       </div>
