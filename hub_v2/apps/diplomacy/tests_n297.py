@@ -128,6 +128,8 @@ class ExitIPTests(TestCase):
         self.assertIn("•••.•••.•••.118", html)
         self.assertNotIn(IP_A, html)
         self.assertIn("ao mesmo tempo", html)
+        self.assertIn('hx-boost="false"', html)                     # Rodrigo: the switch did not turn on
+        self.assertIn('href="/diplomacy/ip-sharing/history/?period=30&amp;server=&amp;lobby=&amp;full=1"', html)
         self.assertIn(IP_A, self.client.get("/diplomacy/ip-sharing/history/?full=1").content.decode())
         sharing_page = self.client.get("/diplomacy/ip-sharing/").content.decode()
         self.assertIn('href="/diplomacy/ip-sharing/history/"', sharing_page)       # the way in, with the open warning

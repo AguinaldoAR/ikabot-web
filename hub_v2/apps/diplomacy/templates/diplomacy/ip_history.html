@@ -127,6 +127,7 @@
   <form method="get" class="ih-bar">
     <div class="ih-chips">
       <input type="hidden" name="period" value="{{ period }}">
+      {% if full %}<input type="hidden" name="full" value="1">{% endif %}
       {% for key, text in periods %}<button type="submit" name="period" value="{{ key }}" class="ih-chip {% if key == period %}on{% endif %}">{{ text }}</button>{% endfor %}
       <select name="server" class="ih-chip" onchange="this.form.requestSubmit()" aria-label="Servidor">
         <option value="">Todos os servidores</option>
@@ -138,7 +139,9 @@
       </select>
     </div>
     {% if can_see_full %}
-    <a class="ih-switch {% if full %}on{% endif %}" href="?period={{ period }}&server={{ server }}&lobby={{ lobby }}{% if not full %}&full=1{% endif %}"><span class="k"></span> IP completo <i class="bi bi-shield-lock" title="Só administrador"></i></a>
+    {# a plain page load (no hx-boost): the switch must work even inside the filter form #}
+    <a class="ih-switch {% if full %}on{% endif %}" hx-boost="false" role="switch" aria-checked="{% if full %}true{% else %}false{% endif %}"
+       href="{{ request.path }}?period={{ period }}&amp;server={{ server|urlencode }}&amp;lobby={{ lobby|urlencode }}{% if not full %}&amp;full=1{% endif %}"><span class="k"></span> IP completo <i class="bi bi-shield-lock" title="Só administrador"></i></a>
     {% endif %}
   </form>
 
