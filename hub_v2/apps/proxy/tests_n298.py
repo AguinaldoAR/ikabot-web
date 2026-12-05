@@ -1,0 +1,293 @@
+"""N-298: a proxy never goes from one lobby to another; on-demand reservation; the proxies' history."""
+from datetime import timedelta
+from decimal import Decimal
+from unittest.mock import patch
+
+from django.contrib.auth import get_user_model
+from django.core.cache import cache
+from django.test import TestCase, override_settings
+from django.utils import timezone
+
+from apps.accounts.models import Account, GameAccount, Node
+from apps.billing.models import BillingAccount
+from apps.billing.services import account_for
+from apps.orgs import scope
+from apps.orgs.models import Membership, Organization
+from apps.orgs.services import default_organization
+
+from . import maintenance, ownership, platform
+from .models import AccountProxyReservation, ProxyPeriod, ProxyProfile
+from .services import reserve_lobby_proxies
+
+SYNC_OK = {"success": True, "total": 0, "created": 0, "updated": 0, "deactivated": 0, "error": ""}
+
+
+class OwnershipTests(TestCase):
+    def setUp(self):
+        cache.delete(maintenance.LOCK_KEY)
+        self.platform = default_organization()
+        self.token = scope.activate(self.platform)
+        self.node = Node.objects.create(name="srv-01", active=True, agent_last_seen_at=timezone.now())
+        self.rho = Account.objects.create(node=self.node, label="rho2307", email="rho@example.com", password_enc="x")
+        self.aplic = Account.objects.create(node=self.node, label="aplic.pmg", email="ap@example.com", password_enc="x")
+        self.n = 0
+
+    def tearDown(self):
+        scope.deactivate(self.token)
+
+    def proxy(self, latency=100, ok=True, active=True, address=None):
+        self.n += 1
+        return ProxyProfile._base_manager.create(
+            organization=self.platform, provider="webshare", webshare_id=f"w{self.n}",
+            address=address or f"203.0.113.{self.n}", port=8000 + self.n, active=active,
+            last_test_status=ok, last_test_latency_ms=latency)
+
+    def mine(self, account):
+        return [r.proxy_profile for r in AccountProxyReservation._base_manager.filter(account=account).order_by("created_at")]
+
+    def test_one_proxy_on_demand_and_a_second_only_when_it_fails(self):
+        fast, slow, spare = self.proxy(50), self.proxy(90), self.proxy(120)
+        self.assertEqual(reserve_lobby_proxies(account=self.rho), [fast])
+        self.assertEqual(reserve_lobby_proxies(account=self.rho), [fast])            # nothing new while it works
+        fast.refresh_from_db()
+        self.assertEqual((fast.owner_account_id, fast.owned_since is not None), (self.rho.pk, True))
+        ProxyProfile._base_manager.filter(pk=fast.pk).update(last_test_status=False)
+        self.assertEqual(reserve_lobby_proxies(account=self.rho), [slow])            # the first failed: the 2nd comes
+        self.assertEqual(self.mine(self.rho), [fast, slow])                          # the failing one is still its own
+        self.assertEqual(reserve_lobby_proxies(account=self.aplic), [spare])
+
+    def test_the_agent_endpoint_hands_one_proxy_on_demand(self):
+        fast, slow = self.proxy(50), self.proxy(90)
+        key = self.node.new_agent_token
+
+        def ask():
+            response = self.client.post(f"/api/agent/accounts/{self.rho.pk}/lobby-proxies/", {"limit": 3},
+                                        content_type="application/json", HTTP_X_AGENT_TOKEN=key,
+                                        HTTP_X_AGENT_NODE_ID=str(self.node.pk))
+            self.assertEqual(response.status_code, 200, response.content)
+            return [item["id"] for item in response.json()["proxies"]]
+
+        self.assertEqual(ask(), [fast.pk])
+        ProxyProfile._base_manager.filter(pk=fast.pk).update(last_test_status=False)
+        self.assertEqual(ask(), [slow.pk])
+
+    def test_a_freed_proxy_never_goes_to_another_lobby_and_comes_back_to_its_owner(self):
+        first, other = self.proxy(50), self.proxy(90)
+        reserve_lobby_proxies(account=self.rho)
+        AccountProxyReservation._base_manager.filter(proxy_profile=first).delete()   # freed (as maintenance used to)
+        first.refresh_from_db()
+        self.assertEqual(first.owner_account_id, self.rho.pk)
+        self.assertEqual(reserve_lobby_proxies(account=self.aplic), [other])         # never rho's, though faster
+        self.assertEqual(reserve_lobby_proxies(account=self.rho), [first])           # its own comes back first
+        self.assertEqual(list(ownership.free_pool(self.platform.pk)), [])
+
+    def test_an_address_another_lobby_left_through_is_never_offered(self):
+        from apps.diplomacy.models import ExitIPRecord
+
+        used = self.proxy(30, address="198.51.100.150")
+        fresh = self.proxy(90)
+        ga = GameAccount.objects.create(account=self.rho, name="HAVIT", lobby_account_id=1, server_id="s78-br",
+                                        server_language="br", server_number=78)
+        now = timezone.now()
+        ExitIPRecord.objects.create(game_account=ga, account=self.rho, ip="198.51.100.150", proxy_label="P999",
+                                    first_seen=now - timedelta(days=30), last_seen=now - timedelta(days=20))
+        self.assertEqual(reserve_lobby_proxies(account=self.aplic), [fresh])
+        AccountProxyReservation._base_manager.all().delete()
+        ProxyProfile._base_manager.filter(pk=fresh.pk).update(last_test_status=False)
+        self.assertEqual(reserve_lobby_proxies(account=self.rho), [used])            # rho's own address: fine
+
+    def test_maintenance_parks_instead_of_handing_out_and_replaces_with_one(self):
+        dead = [self.proxy(50), self.proxy(60)]
+        for proxy in dead:
+            AccountProxyReservation._base_manager.create(account=self.rho, proxy_profile=proxy)
+        spares = [self.proxy(70), self.proxy(80), self.proxy(90)]
+
+        def probe(url, timeout=8):
+            bad = any(f"{p.address}:" in url for p in dead)
+            return {"success": not bad, "ip": "", "latency_ms": 70, "error": "proxy recusou (407)" if bad else ""}
+
+        with patch("apps.proxy.services.sync_webshare", return_value=SYNC_OK), patch.object(maintenance, "probe_proxy", side_effect=probe):
+            maintenance.run_proxy_maintenance(reason="teste")
+        self.assertEqual(len(self.mine(self.rho)), 1)
+        self.assertIn(self.mine(self.rho)[0], spares)
+        for proxy in dead:
+            proxy.refresh_from_db()
+            self.assertEqual(proxy.owner_account_id, self.rho.pk)                    # parked, still rho's
+        ProxyProfile._base_manager.filter(pk__in=[p.pk for p in dead]).update(last_test_status=True)
+        self.assertNotIn(dead[0], reserve_lobby_proxies(account=self.aplic))
+
+    def test_a_node_gets_its_own_back_or_one_never_used(self):
+        owned_by_lobby = self.proxy(10)
+        AccountProxyReservation._base_manager.create(account=self.rho, proxy_profile=owned_by_lobby)
+        AccountProxyReservation._base_manager.filter(proxy_profile=owned_by_lobby).delete()
+        fresh = self.proxy(80)
+        self.assertEqual(ownership.pick_for_node(self.node), fresh)
+
+    def test_the_history_keeps_addresses_and_holders(self):
+        proxy = self.proxy(50)
+        reserve_lobby_proxies(account=self.rho)
+        proxy.address = "203.0.113.200"                                              # the provider rotated it
+        proxy.save()
+        AccountProxyReservation._base_manager.filter(proxy_profile=proxy).delete()
+        periods = list(ProxyPeriod._base_manager.filter(proxy=proxy).order_by("started_at", "pk"))
+        self.assertEqual([(p.state, p.address, p.account_label) for p in periods], [
+            ("free", "203.0.113.1", ""), ("reserved", "203.0.113.1", "rho2307"),
+            ("reserved", "203.0.113.200", "rho2307"), ("parked", "203.0.113.200", "rho2307")])
+        self.assertEqual(sum(1 for p in periods if p.ended_at is None), 1)
+
+    def test_release_makes_it_free_again(self):
+        proxy = self.proxy(50)
+        reserve_lobby_proxies(account=self.rho)
+        AccountProxyReservation._base_manager.filter(proxy_profile=proxy).delete()
+        self.assertTrue(ownership.release(proxy))
+        self.assertEqual(reserve_lobby_proxies(account=self.aplic), [proxy])
+        self.assertFalse(ownership.release(proxy))                                   # in use: not released
+
+    def test_the_past_comes_from_the_ip_history(self):
+        from apps.diplomacy.models import ExitIPRecord
+
+        p218, p134 = self.proxy(50), self.proxy(60)
+        ga_rho = GameAccount.objects.create(account=self.rho, name="HAVIT", lobby_account_id=1, server_id="s78-br",
+                                            server_language="br", server_number=78)
+        ga_ap = GameAccount.objects.create(account=self.aplic, name="Carcereiro", lobby_account_id=2, server_id="s78-br",
+                                           server_language="br", server_number=78)
+        now = timezone.now()
+        ExitIPRecord.objects.create(game_account=ga_rho, account=self.rho, ip=p218.address, proxy_label=f"P{p218.pk}",
+                                    first_seen=now - timedelta(days=50), last_seen=now - timedelta(days=30))
+        ExitIPRecord.objects.create(game_account=ga_ap, account=self.aplic, ip=p218.address, proxy_label=f"P{p218.pk}",
+                                    first_seen=now - timedelta(days=10), last_seen=now - timedelta(days=3))
+        ExitIPRecord.objects.create(game_account=ga_rho, account=self.rho, ip="198.51.100.9", proxy_label=f"P{p134.pk}",
+                                    first_seen=now - timedelta(days=40), last_seen=now - timedelta(days=35))
+        AccountProxyReservation._base_manager.create(account=self.aplic, proxy_profile=p218)
+        ProxyProfile._base_manager.filter(pk=p218.pk).update(owner_account=None, owned_since=None)    # as before N-298
+        counts = ownership.import_history(now)
+        self.assertEqual((counts["periods"], counts["owned"]), (3, 2))
+        p218.refresh_from_db()
+        p134.refresh_from_db()
+        self.assertEqual(p218.owner_account_id, self.aplic.pk)                       # stays with whoever has it now
+        self.assertEqual(p134.owner_account_id, self.rho.pk)                         # used before: parked, rho's
+        self.assertEqual(ownership.import_history(now)["skipped"], True)
+
+
+@override_settings(ASAAS_API_KEY="k", ASAAS_SANDBOX=True)
+class LendingTests(TestCase):
+    def setUp(self):
+        from apps.billing.services import set_billing_open
+
+        set_billing_open(True)
+        cache.clear()
+        self.platform = default_organization()
+        for i in range(20):
+            ProxyProfile._base_manager.create(organization=self.platform, provider="webshare", webshare_id=f"w{i}",
+                                              address=f"10.0.0.{i}", port=8000 + i, active=True, last_test_status=True,
+                                              last_test_latency_ms=100 + i)
+        self.org = Organization.objects.create(name="Blood", slug="blood")
+        node = Node.objects.create(name="agente-cliente", organization=self.org, transport="https")
+        self.account = Account._base_manager.create(node=node, label="Conta cliente", email="c@example.com",
+                                                    password_enc="x", organization=self.org)
+        other_org = Organization.objects.create(name="Outra", slug="outra")
+        self.other = Account._base_manager.create(node=Node.objects.create(name="n2", organization=other_org),
+                                                  label="Outra conta", email="o@example.com", password_enc="x",
+                                                  organization=other_org)
+
+    def test_given_back_proxies_stay_with_the_account_and_are_never_lent_to_another(self):
+        lent = {p.pk for p in platform.lend(self.account, 3)}
+        platform.end(self.account)
+        back = ProxyProfile._base_manager.filter(pk__in=lent)
+        self.assertTrue(all(p.organization_id == self.platform.pk and p.lent_to_id is None for p in back))
+        self.assertTrue(all(p.owner_account_id == self.account.pk for p in back))
+        self.assertFalse(platform.platform_free().filter(pk__in=lent).exists())
+        self.assertFalse({p.pk for p in platform.lend(self.other, 3)} & lent)
+        self.assertEqual({p.pk for p in platform.lend(self.account, 3)}, lent)        # the same ones come back
+
+
+class PagesTests(TestCase):
+    def setUp(self):
+        self.platform = default_organization()
+        self.token = scope.activate(self.platform)
+        self.node = Node.objects.create(name="srv-01")
+        self.rho = Account.objects.create(node=self.node, label="rho2307", email="rho@example.com", password_enc="x")
+        self.aplic = Account.objects.create(node=self.node, label="aplic.pmg", email="ap@example.com", password_enc="x")
+        self.p1 = ProxyProfile.objects.create(address="203.0.113.28", port=8001, active=True, last_test_status=True,
+                                              last_test_latency_ms=50)
+        self.p2 = ProxyProfile.objects.create(address="203.0.113.118", port=8002, active=True, last_test_status=True,
+                                              last_test_latency_ms=60)
+        reserve_lobby_proxies(account=self.rho)                                      # the fastest, p1
+        AccountProxyReservation.objects.filter(proxy_profile=self.p1).delete()       # parked, still rho's
+        AccountProxyReservation.objects.create(account=self.rho, proxy_profile=self.p2)
+        ProxyPeriod.objects.create(proxy=self.p1, proxy_label=f"P{self.p1.pk}", organization=self.platform,
+                                   address=self.p1.address, port=8001, state="reserved", account=self.aplic,
+                                   account_label="aplic.pmg", started_at=timezone.now() - timedelta(days=60),
+                                   ended_at=timezone.now() - timedelta(days=50), source="import")
+        self.customer = Organization.objects.create(name="Blood", slug="blood")
+        self.theirs = ProxyProfile._base_manager.create(organization=self.customer, address="192.0.2.7", port=3128,
+                                                        active=True, last_test_status=True)
+        user = get_user_model().objects.create_user("op", password="x", is_superuser=True, is_staff=True)
+        Membership.objects.get_or_create(user=user, organization=self.platform)
+        self.client.force_login(user)
+
+    def tearDown(self):
+        scope.deactivate(self.token)
+
+    def test_the_platform_page_shows_everything_masked_with_owners_and_history(self):
+        html = self.client.get("/proxy/").content.decode()
+        self.assertIn(f"P{self.p1.pk} passou por 2 lobbies", html)
+        self.assertIn("•••.•••.•••.28", html)
+        self.assertNotIn("203.0.113.28", html)
+        self.assertIn(f"P{self.theirs.pk}", html)                                    # a customer's own proxy
+        self.assertIn(">Blood<", html)
+        self.assertIn('title="do cliente: só ver"', html)
+        self.assertIn("parado", html)
+        self.assertIn("do Histórico de IP", html)
+        self.assertIn(f"/proxy/{self.p1.pk}/release/", html)
+        self.assertIn("203.0.113.28", self.client.get("/proxy/?full=1").content.decode())
+        self.assertNotIn("203.0.113.118", self.client.get("/proxy/?tab=free").content.decode())
+
+    def test_release_from_the_page(self):
+        response = self.client.post(f"/proxy/{self.p1.pk}/release/")
+        self.assertEqual(response.status_code, 204)
+        self.p1.refresh_from_db()
+        self.assertIsNone(self.p1.owned_since)
+        self.assertEqual(reserve_lobby_proxies(account=self.aplic), [self.p1])
+
+    def test_the_organization_page_shows_where_each_proxy_is_and_its_past(self):
+        html = self.client.get("/organizacao/proxies/").content.decode()
+        self.assertIn(f"1º P{self.p2.pk}", html)
+        self.assertIn("1º da conta rho2307 · em uso", html)
+        self.assertIn("parado · fica com rho2307", html)
+        self.assertIn("endereços que ele já teve", html)
+
+
+class PreviewTests(TestCase):
+    """N298_PREVIEW=1: the real pages with example data, written to hub_v2/.tmp_n298/ (never in CI)."""
+    setUp, tearDown = PagesTests.setUp, PagesTests.tearDown
+
+    def test_preview(self):
+        import os
+        from pathlib import Path
+
+        if not os.environ.get("N298_PREVIEW"):
+            self.skipTest("only on demand")
+        now = timezone.now()
+        node2 = Node.objects.create(name="srv-02")
+        rdg = Account.objects.create(node=node2, label="rdg.playgame", email="rdg@example.com", password_enc="x")
+        for i, name in enumerate(["NexX", "ScorpiO", "Totem"]):
+            GameAccount.objects.create(account=rdg, name=name, lobby_account_id=10 + i, server_id="s78-br",
+                                       server_language="br", server_number=78)
+        extra = [ProxyProfile.objects.create(address=f"198.51.100.{10 + i}", port=9000 + i, active=True, country_code="BR",
+                                             last_test_status=True, last_test_latency_ms=120 + 7 * i) for i in range(12)]
+        AccountProxyReservation.objects.create(account=rdg, proxy_profile=extra[0])
+        AccountProxyReservation.objects.create(account=rdg, proxy_profile=extra[1])
+        ProxyProfile.objects.filter(pk=extra[1].pk).update(last_test_status=False)
+        p = extra[2]
+        AccountProxyReservation.objects.create(account=rdg, proxy_profile=p)
+        p.address = "198.51.100.64"
+        p.save()
+        AccountProxyReservation._base_manager.filter(proxy_profile=p).delete()
+        extra[3].assigned_node = node2
+        extra[3].save()
+        ProxyPeriod.objects.filter(proxy=self.p1, source="import").update(started_at=now - timedelta(days=54), ended_at=now - timedelta(days=31))
+        out = Path(__file__).resolve().parents[2] / ".tmp_n298"
+        out.mkdir(exist_ok=True)
+        (out / "real.html").write_text(self.client.get("/proxy/").content.decode(), encoding="utf-8")
+        (out / "org.html").write_text(self.client.get("/organizacao/proxies/").content.decode(), encoding="utf-8")

@@ -34,7 +34,7 @@ class AccountLobbyProxiesViewTests(TestCase):
             last_test_status=ok,
         )
 
-    def test_endpoint_reserves_up_to_three_unique_proxies_for_one_lobby(self):
+    def test_endpoint_reserves_one_proxy_on_demand_for_one_lobby(self):
         p1 = self._proxy("10.0.0.1")
         p2 = self._proxy("10.0.0.2")
         p3 = self._proxy("10.0.0.3")
@@ -51,16 +51,14 @@ class AccountLobbyProxiesViewTests(TestCase):
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertTrue(payload["ok"])
-        self.assertEqual(len(payload["proxies"]), 3)
+        self.assertEqual(len(payload["proxies"]), 1)                 # N-298: a second one only when this one fails
 
         reserved_ids = {
             str(res.proxy_profile_id)
             for res in AccountProxyReservation.objects.filter(account=self.account)
         }
-        self.assertEqual(
-            reserved_ids,
-            {str(p1.pk), str(p2.pk), str(p3.pk)},
-        )
+        self.assertEqual(len(reserved_ids), 1)
+        self.assertTrue(reserved_ids <= {str(p1.pk), str(p2.pk), str(p3.pk)})
         self.assertNotIn(str(p4.pk), reserved_ids)
 
         second = self.client.post(
@@ -69,10 +67,7 @@ class AccountLobbyProxiesViewTests(TestCase):
             format="json",
         )
         self.assertEqual(second.status_code, 200)
-        self.assertEqual(
-            {str(item["id"]) for item in second.json()["proxies"]},
-            {str(p1.pk), str(p2.pk), str(p3.pk)},
-        )
+        self.assertEqual({str(item["id"]) for item in second.json()["proxies"]}, reserved_ids)
 
     def test_endpoint_does_not_expand_beyond_three_historical_reservations(self):
         p1 = self._proxy("10.0.1.1", ok=True)

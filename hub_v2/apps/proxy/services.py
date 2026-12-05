@@ -101,33 +101,27 @@ def test_proxy(proxy_profile) -> dict:
 def reserve_lobby_proxies(*, account, limit: int = MAX_LOBBY_PROXIES_PER_ACCOUNT) -> list:
     """Return up to ``limit`` stable proxies reserved for one lobby account.
 
-    Existing reservations are reused. When the lobby has fewer than ``limit``
-    total reservations, new proxies are allocated from the free pool.
-    A proxy reserved for one lobby is never handed to another lobby.
+    Existing reservations are reused. N-298: a new one is reserved on demand, only when none of the lobby's
+    proxies works (its own parked ones come back first, then a never-used one), up to 3 at a time. A proxy
+    a lobby used is never handed to another lobby.
     """
-    from .models import AccountProxyReservation, ProxyProfile
+    from .models import AccountProxyReservation
+    from .ownership import pick_for_account, reserve
 
     limit = max(1, min(int(limit or MAX_LOBBY_PROXIES_PER_ACCOUNT), MAX_LOBBY_PROXIES_PER_ACCOUNT))
 
     with transaction.atomic():
         reservations = list(
-            AccountProxyReservation.objects.select_for_update()
+            AccountProxyReservation._base_manager.select_for_update()
             .filter(account=account)
             .select_related("proxy_profile")
-            .order_by("created_at", "proxy_profile__address")[:limit]
+            .order_by("created_at", "proxy_profile__address")
         )
-
-        missing = limit - len(reservations)
-        if missing > 0:
-            free_proxies = list(
-                ProxyProfile.objects.select_for_update()
-                .filter(active=True, last_test_status=True, account_reservation__isnull=True)
-                .order_by("last_test_latency_ms", "address")[:missing]
-            )
-            for proxy in free_proxies:
-                reservations.append(
-                    AccountProxyReservation.objects.create(account=account, proxy_profile=proxy)
-                )
+        working = [r for r in reservations if r.proxy_profile.active and r.proxy_profile.last_test_status is True]
+        if not working and len(reservations) < MAX_LOBBY_PROXIES_PER_ACCOUNT:
+            for proxy in pick_for_account(account, 1):
+                if reserve(account, proxy):
+                    reservations.append(AccountProxyReservation._base_manager.get(proxy_profile=proxy))
 
     reservations.sort(key=lambda item: (item.created_at, item.proxy_profile.address))
     usable = [
@@ -374,16 +368,9 @@ def test_all_proxies(
 
         for failing in failing_with_node:
             node = failing.assigned_node
-            best = (
-                ProxyProfile.objects.filter(
-                    assigned_node__isnull=True,
-                    last_test_status=True,
-                    active=True,
-                )
-                .exclude(pk=failing.pk)
-                .order_by("last_test_latency_ms")
-                .first()
-            )
+            from .ownership import pick_for_node
+
+            best = pick_for_node(node)            # N-298: its own parked one, or one nobody ever used
             if not best:
                 continue
 

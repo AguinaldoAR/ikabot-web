@@ -30,6 +30,7 @@ def platform_free():
     return ProxyProfile._base_manager.filter(
         organization=_platform_org(), active=True, last_test_status=True,
         account_reservation__isnull=True, assigned_node__isnull=True, lent_to__isnull=True,
+        owned_since__isnull=True,               # N-298: never one a lobby or node already used
     ).order_by("last_test_latency_ms", "address")
 
 
@@ -44,9 +45,16 @@ def lend(account, wanted: int) -> list:
 
     if wanted <= 0:
         return []
+    from .ownership import blocked_addresses
+
     with transaction.atomic():
-        free = list(ProxyProfile._base_manager.select_for_update().filter(
-            pk__in=list(platform_free().values_list("pk", flat=True)[:wanted])))
+        # N-298: the account's own ones given back earlier come back first; a new one only if never used
+        mine = list(ProxyProfile._base_manager.filter(
+            organization=_platform_org(), owner_account=account, lent_to__isnull=True, active=True, last_test_status=True,
+            account_reservation__isnull=True, assigned_node__isnull=True).values_list("pk", flat=True)[:wanted])
+        blocked = blocked_addresses(account=account)
+        fresh = [pk for pk, address in platform_free().values_list("pk", "address") if address not in blocked]
+        free = list(ProxyProfile._base_manager.select_for_update().filter(pk__in=(mine + fresh)[:wanted]))
         for proxy in free:
             proxy.organization_id = account.organization_id
             proxy.lent_to = account
@@ -75,7 +83,8 @@ def _point_node(account) -> None:
 
 
 def give_back(proxy) -> None:
-    """One lent proxy returns to the platform: no reservation, no node, the platform's again."""
+    """One lent proxy returns to the platform: no reservation, no node, the platform's again.
+    N-298: it stays the account's (owner_account): never lent to anyone else, back to it if it returns."""
     from .models import AccountProxyReservation
 
     AccountProxyReservation._base_manager.filter(proxy_profile=proxy).delete()

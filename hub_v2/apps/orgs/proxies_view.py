@@ -50,19 +50,31 @@ class ProxiesView(OrgPage):
         from apps.billing.services import account_for, free_addons, subscribed
         from apps.accounts import platform_agent
         from apps.proxy import platform
+        from apps.diplomacy.exit_ips import mask
         from apps.proxy.models import AccountProxyReservation, ProxyProfile
 
         ctx = super().get_context_data(**kwargs)
         organization = self.request.organization
-        own = list(ProxyProfile.objects.filter(lent_to__isnull=True).select_related("assigned_node")
+        own = list(ProxyProfile.objects.filter(lent_to__isnull=True).select_related("assigned_node", "owner_account")
                    .prefetch_related("account_reservation__account").order_by("address", "port"))
         billing = account_for(organization)
         paying = subscribed(billing)
         rows = []
+        situation = {}                                       # N-298: where each of their proxies is
         for account in Account.objects.select_related("node").order_by("label"):
-            reserved = [r.proxy_profile for r in AccountProxyReservation.objects.filter(account=account).select_related("proxy_profile")]
+            reserved = [r.proxy_profile for r in AccountProxyReservation.objects.filter(account=account)
+                        .select_related("proxy_profile").order_by("created_at", "proxy_profile__address")]
+            in_use = next((p.pk for p in reserved if p.active and p.last_test_status is True), None)
+            slots = []
+            for position, proxy in enumerate(reserved, start=1):
+                works = proxy.active and proxy.last_test_status is True
+                use = "em uso" if proxy.pk == in_use else ("reserva" if works else "falha")
+                slots.append({"position": position, "label": f"P{proxy.pk}", "use": use,
+                              # a platform proxy lent to them: its address is the platform's
+                              "address": mask(proxy.address) if proxy.lent_to_id else proxy.address})
+                situation[proxy.pk] = f"{position}º da conta {account.label} · {use}"
             rows.append({
-                "account": account, "total": len(reserved),
+                "account": account, "total": len(reserved), "slots": slots,
                 "ok": sum(1 for proxy in reserved if proxy.active and proxy.last_test_status is True),
                 "lent": sum(1 for proxy in reserved if proxy.lent_to_id == account.pk),
                 "agent": _agent_state(account),
@@ -71,6 +83,30 @@ class ProxiesView(OrgPage):
                 "agent_on": account.platform_agent and (not account.platform_agent_ends_at or not paying),
             })
         from apps.orgs.services import DEFAULT_SLUG
+        from apps.proxy.board import _merge
+        from apps.proxy.models import ProxyPeriod
+
+        periods = {}
+        for period in ProxyPeriod.objects.filter(proxy__in=own):   # only while the proxy was theirs
+            periods.setdefault(period.proxy_id, []).append(period)
+        for proxy in own:
+            if proxy.pk in situation:
+                proxy.n298_situation = situation[proxy.pk]
+            elif proxy.assigned_node_id:
+                proxy.n298_situation = f"nó {proxy.assigned_node.name}"
+            elif proxy.owner_account_id:
+                proxy.n298_situation = f"parado · fica com {proxy.owner_account.label}"
+            elif proxy.owner_node_id:
+                proxy.n298_situation = "parado · fica com o nó"
+            else:
+                proxy.n298_situation = "livre"
+            history = _merge(periods.get(proxy.pk, []))
+            proxy.n298_history = [{
+                "start": item["start"], "end": item["end"], "address": item["address"],
+                "holder": item["account_label"] or (("nó " + item["node_label"]) if item["node_label"] else ""),
+                "state": dict(ProxyPeriod.STATES).get(item["state"], item["state"]),
+                "rotated": index > 0 and history[index - 1]["address"] != item["address"],
+            } for index, item in enumerate(history)][::-1][:10]
 
         free, free_until, free_why = free_addons(billing)
         ctx.update({

@@ -39,7 +39,8 @@
   <h3><i class="bi bi-controller"></i> Por conta GameForge</h3>
   {% for row in rows %}
   <div class="org-row">
-    <div class="main"><b>{{ row.account.label }}</b><span>{% if row.account.node %}nó {{ row.account.node.name }}{% else %}sem nó{% endif %}</span></div>
+    <div class="main"><b>{{ row.account.label }}</b><span>{% if row.account.node %}nó {{ row.account.node.name }}{% else %}sem nó{% endif %}</span>
+      {% if row.slots %}<div style="display:flex; flex-wrap:wrap; gap:4px; margin-top:4px;">{% for s in row.slots %}<em class="org-chip {% if s.use == 'em uso' %}ok{% elif s.use == 'falha' %}bad{% else %}off{% endif %}" style="font-style: normal;" title="{{ s.use }}">{{ s.position }}º {{ s.label }} <small style="font-family: monospace; font-weight: 500;">{{ s.address }}</small></em>{% endfor %}</div>{% endif %}</div>
     {% if row.total %}<span class="org-chip {% if row.ok == row.total %}ok{% elif row.ok %}gold{% else %}bad{% endif %}">{{ row.ok }}/{{ row.total }} ok</span>
     {% else %}<span class="org-chip off">sem proxy</span>{% endif %}
     {% if not is_platform %}
@@ -103,8 +104,18 @@
     </h3>
     {% for proxy in own %}
     <div class="org-row">
-      <div class="main"><b>{{ proxy.address }}:{{ proxy.port }}</b>
-        <span>{% if proxy.assigned_node %}nó {{ proxy.assigned_node.name }}{% elif proxy.account_reservation %}conta {{ proxy.account_reservation.account.label }}{% else %}livre{% endif %}{% if proxy.last_test_latency_ms %} · {{ proxy.last_test_latency_ms }} ms{% endif %}</span></div>
+      <div class="main"><b>P{{ proxy.pk }} · {{ proxy.address }}:{{ proxy.port }}</b>
+        <span>{{ proxy.n298_situation }}{% if proxy.last_test_latency_ms %} · {{ proxy.last_test_latency_ms }} ms{% endif %}</span>
+        {% if proxy.n298_history %}
+        <details style="margin-top: .25rem;"><summary class="text-xs" style="cursor: pointer; color: #8a7b66;"><i class="bi bi-clock-history"></i> endereços que ele já teve</summary>
+          <div style="margin: .35rem 0 .1rem .2rem; border-left: 2px solid var(--ik-line); padding-left: .6rem; display: grid; gap: .2rem;">
+            {% for t in proxy.n298_history %}
+            <div class="text-xs" style="color: var(--ik-ink);"><small style="color: #8a7b66;">{{ t.start|date:"d/m/y" }} → {% if t.end %}{{ t.end|date:"d/m/y" }}{% else %}agora{% endif %}</small>
+              <small style="font-family: monospace;">{{ t.address }}</small> · {% if t.holder %}{{ t.holder }}{% else %}{{ t.state|lower }}{% endif %}{% if t.rotated %} · <small style="color: #6d28d9;">troca do provedor</small>{% endif %}</div>
+            {% endfor %}
+          </div>
+        </details>
+        {% endif %}</div>
       {% if not proxy.active %}<span class="org-chip off">fora</span>
       {% elif proxy.last_test_status %}<span class="org-chip ok">ok</span>
       {% elif proxy.last_test_status is None %}<span class="org-chip off">não testado</span>

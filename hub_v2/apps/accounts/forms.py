@@ -41,10 +41,13 @@ class _NodeFormBase(forms.ModelForm):
                 self.fields["proxy_profile"].initial = self.instance.proxy_profile
             except ProxyProfile.DoesNotExist:
                 pass
-        # Show unassigned proxies + the one currently assigned to this node
-        qs = ProxyProfile.objects.filter(active=True).filter(
-            models.Q(assigned_node__isnull=True) | models.Q(assigned_node=self.instance)
-        )
+        # Show unassigned proxies + the one currently assigned to this node.
+        # N-298: never one a lobby or another node already used (only never-used ones, or this node's own)
+        saved = bool(self.instance and self.instance.pk)
+        mine = models.Q(owner_node=self.instance, owner_account__isnull=True) if saved else models.Q(pk__in=[])
+        current = models.Q(assigned_node=self.instance) if saved else models.Q(pk__in=[])
+        unused = models.Q(assigned_node__isnull=True, account_reservation__isnull=True) & (models.Q(owned_since__isnull=True) | mine)
+        qs = ProxyProfile.objects.filter(active=True).filter(current | unused)
         self.fields["proxy_profile"].queryset = qs
 
     def save(self, commit=True):

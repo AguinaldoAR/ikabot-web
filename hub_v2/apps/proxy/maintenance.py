@@ -105,15 +105,13 @@ def _store_probe(proxy, result: dict, now) -> None:
     proxy.save(update_fields=["last_test_at", "last_test_status", "last_test_ip", "last_test_latency_ms"])
 
 
-def _free_pool(organization_id):
+def _free_pool(organization_id, *, account=None, node=None):
     """N-129: the free proxies of ONE organization (listed, passed the last test, not an account's, not a
-    node's, not lent); fastest first. A proxy never crosses from one organization to another here."""
-    from .models import ProxyProfile
+    node's, not lent); fastest first. A proxy never crosses from one organization to another here.
+    N-298: and never one some other lobby or node already used (ownership.free_pool)."""
+    from .ownership import free_pool
 
-    return ProxyProfile._base_manager.filter(
-        organization_id=organization_id, lent_to__isnull=True,
-        active=True, last_test_status=True, account_reservation__isnull=True, assigned_node__isnull=True,
-    ).order_by("last_test_latency_ms", "address")
+    return free_pool(organization_id, account=account, node=node)
 
 
 def _heal_nodes(report: dict, now) -> None:
@@ -127,7 +125,9 @@ def _heal_nodes(report: dict, now) -> None:
             continue
         if current is None and not node.proxy:
             continue                            # a node that never had a proxy is not ours to give one
-        best = _free_pool(node.organization_id).first() or _lent_for_node(node)
+        from .ownership import pick_for_node
+
+        best = pick_for_node(node) or _lent_for_node(node)          # N-298: its own parked one comes back first
         if best is None:
             report["without_proxy"].append(f"no {node.name}")
             continue
@@ -160,7 +160,10 @@ def _lent_for_node(node):
 
 
 def _heal_accounts(report: dict) -> list:
-    """Replaces what must be replaced; returns the accounts that have a usable proxy now."""
+    """Replaces what must be replaced; returns the accounts that have a usable proxy now.
+
+    N-298: a replaced proxy is only parked (it stays the account's, never another's), and the replacement is
+    on demand: one proxy, and only when the account has none that works."""
     from apps.accounts.models import Account
 
     from .models import AccountProxyReservation
@@ -196,10 +199,13 @@ def _heal_accounts(report: dict) -> list:
                 if proxy.lent_to_id:
                     give_back(proxy)            # a lent one that died goes back to the platform
             keep = len(reservations) - len(to_replace)
-            for proxy in list(_free_pool(account.organization_id)[: max(0, MAX_PROXIES_PER_ACCOUNT - keep)]):
-                AccountProxyReservation._base_manager.create(account=account, proxy_profile=proxy)
-                added.append(proxy.pk)
-                keep += 1
+            from .ownership import pick_for_account, reserve
+
+            wanted = 0 if usable else 1
+            for proxy in pick_for_account(account, min(wanted, MAX_PROXIES_PER_ACCOUNT - keep)):
+                if reserve(account, proxy):
+                    added.append(proxy.pk)
+                    keep += 1
         if account.platform_proxies and not account.platform_proxies_ends_at and keep < MAX_PROXIES_PER_ACCOUNT:
             added += [proxy.pk for proxy in lend(account, MAX_PROXIES_PER_ACCOUNT - keep)]   # the add-on refills from the platform
         report["accounts_replaced"].append({"account": account.label, "removed": removed, "added": added})
@@ -309,6 +315,12 @@ def run_proxy_maintenance(*, reason: str = "") -> dict:
     _heal_nodes(report, now)
     healthy_accounts = _heal_accounts(report)
     _clear_proxy_login_blocks(healthy_accounts, report, now)
+    try:
+        from .ownership import sweep
+
+        sweep(now)                              # N-298: whatever changed without telling (bulk updates)
+    except Exception:  # noqa: BLE001 - the history never undoes the repair
+        logger.warning("Proxy history sweep failed", exc_info=True)
 
     set_setting(LAST_RUN_SETTING, now.isoformat())
     set_setting(LAST_RESULT_SETTING, json.dumps(report))

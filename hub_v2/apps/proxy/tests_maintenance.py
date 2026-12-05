@@ -75,9 +75,10 @@ class ProxyMaintenanceTests(_Base):
         report = self._run()
 
         reserved = self._reserved()
-        self.assertEqual({proxy.pk for proxy in reserved}, {fresh[1].pk, fresh[2].pk, fresh[0].pk})       # the three fastest
+        self.assertEqual({proxy.pk for proxy in reserved}, {fresh[1].pk})       # N-298: on demand, the fastest one
         self.assertFalse(AccountProxyReservation.objects.filter(proxy_profile__in=gone).exists())
-        self.assertEqual(report["accounts_replaced"], [{"account": "Lobby PX", "removed": [p.pk for p in gone], "added": [fresh[1].pk, fresh[2].pk, fresh[0].pk]}])
+        self.assertEqual(report["accounts_replaced"], [{"account": "Lobby PX", "removed": [p.pk for p in gone], "added": [fresh[1].pk]}])
+        self.assertEqual({p.owner_account_id for p in ProxyProfile.objects.filter(pk__in=[g.pk for g in gone])}, {self.account.pk})
         self.ga.refresh_from_db()
         self.assertEqual((self.ga.login_blocked_until, self.ga.login_block_backoff_hours, self.ga.login_block_reason), (None, 0, ""))
         self.assertEqual(report["blocks_cleared"], ["Conta PX"])
@@ -104,8 +105,8 @@ class ProxyMaintenanceTests(_Base):
 
         self._run()
 
-        # none of its own worked, so they go; it is topped up to the usual three, as a first login would do
-        self.assertEqual({p.pk for p in self._reserved()}, {proxy.pk for proxy in spares})
+        # none of its own worked, so they are parked (still its own) and one new one comes (N-298: on demand)
+        self.assertEqual({p.pk for p in self._reserved()}, {spares[0].pk})
 
     def test_healthy_reservations_are_left_alone(self):
         mine = [self._proxy(reserve=self.account) for _ in range(3)]
@@ -359,7 +360,7 @@ class ProxyMaintenanceAnnouncementTests(_Base):
         sent = notify.call_args.kwargs
         self.assertEqual((sent["event_key"], sent["title"]), ("proxy_change", "Proxies: verificação automática"))
         self.assertEqual(sent["body"].split("\n"), [
-            "Conta Lobby PX: 3 proxy(s) fora de uso, 3 novo(s) reservado(s).",
+            "Conta Lobby PX: 3 proxy(s) fora de uso, 1 novo(s) reservado(s).",
             "Nó node-px: proxy trocado.",
             "Bloqueio de login liberado: Conta PX.",
             "Lista do provedor: 47 novo(s), 47 retirado(s).",
@@ -386,7 +387,7 @@ class ProxyMaintenanceAnnouncementTests(_Base):
         with patch("apps.telegram.services.notifications.notify", side_effect=RuntimeError("telegram fora")):
             with self.assertLogs("apps.proxy.maintenance", level="WARNING"):
                 report = self._run()
-        self.assertEqual(len(self._reserved()), 3)
+        self.assertEqual(len(self._reserved()), 1)
         self.assertEqual(report["blocks_cleared"], ["Conta PX"])
 
     def test_message_goes_out_through_the_bot_and_can_be_switched_off(self):
@@ -400,7 +401,7 @@ class ProxyMaintenanceAnnouncementTests(_Base):
         chat, text = send.call_args.args[:2]
         self.assertEqual(chat, "555")
         self.assertIn("<b>Proxies: verificação automática</b>", text)
-        self.assertIn("Conta Lobby PX: 3 proxy(s) fora de uso, 3 novo(s) reservado(s).", text)
+        self.assertIn("Conta Lobby PX: 3 proxy(s) fora de uso, 1 novo(s) reservado(s).", text)
 
         bot.notify_proxy_change = False
         bot.save()

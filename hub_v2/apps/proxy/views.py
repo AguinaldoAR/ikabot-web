@@ -6,13 +6,10 @@ import json
 
 from django.contrib.auth.mixins import LoginRequiredMixin
 from django.http import HttpResponse
-from django.shortcuts import get_object_or_404
-from django.template.loader import render_to_string
+from django.shortcuts import get_object_or_404, redirect
 from django.urls import reverse_lazy
 from django.views import View
-from django.views.generic import CreateView, UpdateView, ListView
-
-from core.mixins.views import HtmxPartialMixin
+from django.views.generic import CreateView, TemplateView, UpdateView
 from .forms import ProxyForm
 from .models import ProxyProfile
 
@@ -23,97 +20,51 @@ def _htmx_toast(message: str, kind: str = "success") -> str:
     return json.dumps({"toast": {"type": kind, "message": message}})
 
 
-def _build_queryset(request):
-    qs = ProxyProfile.objects.select_related("assigned_node").order_by("address")
+# ── List ─────────────────────────────────────────────────────────────────────
 
-    status = request.GET.get("status", "")
-    if status == "active":
-        qs = qs.filter(active=True)
-    elif status == "inactive":
-        qs = qs.filter(active=False)
-
-    test_result = request.GET.get("test_result", "")
-    if test_result == "ok":
-        qs = qs.filter(last_test_status=True)
-    elif test_result == "fail":
-        qs = qs.filter(last_test_status=False)
-    elif test_result == "untested":
-        qs = qs.filter(last_test_status__isnull=True)
-
-    assigned = request.GET.get("assigned", "")
-    if assigned == "yes":
-        qs = qs.filter(assigned_node__isnull=False)
-    elif assigned == "no":
-        qs = qs.filter(assigned_node__isnull=True)
-
-    country = request.GET.get("country", "").strip().upper()
-    if country:
-        qs = qs.filter(country_code__iexact=country)
-
-    return qs
-
-
-# ── List / Table ─────────────────────────────────────────────────────────────
-
-class ProxyListView(LoginRequiredMixin, HtmxPartialMixin, ListView):
-    model = ProxyProfile
+class ProxyListView(LoginRequiredMixin, TemplateView):
+    """N-298: every proxy of every organization (the platform's page): who owns it, where it is, what it was."""
     template_name = "proxy/proxy_list.html"
-    partial_template_name = "proxy/partials/proxy_table.html"
-    context_object_name = "object_list"
-    paginate_by = 25
-
-    def get_queryset(self):
-        return _build_queryset(self.request)
 
     def get_context_data(self, **kwargs):
-        ctx = super().get_context_data(**kwargs)
-        ctx["filter_status"] = self.request.GET.get("status", "")
-        ctx["filter_test_result"] = self.request.GET.get("test_result", "")
-        ctx["filter_assigned"] = self.request.GET.get("assigned", "")
-        ctx["filter_country"] = self.request.GET.get("country", "")
-        ctx["country_choices"] = (
-            ProxyProfile.objects.exclude(country_code="")
-            .values_list("country_code", flat=True)
-            .distinct()
-            .order_by("country_code")
-        )
-        query = self.request.GET.copy()
-        query.pop("page", None)
-        ctx["querystring_without_page"] = query.urlencode()
-        # N-96: what the automatic check last found (see apps.proxy.maintenance)
-        from .maintenance import last_result, last_run
+        from .board import TABS, board_context
 
-        result = last_result()
-        ctx["proxy_maintenance"] = {
-            "at": last_run(),
-            "tested": result.get("tested", 0),
-            "passed": result.get("passed", 0),
-            "replaced": len(result.get("nodes_replaced") or []) + len(result.get("accounts_replaced") or []),
-            "without": result.get("without_proxy") or [],
-        }
+        ctx = super().get_context_data(**kwargs)
+        tab = self.request.GET.get("tab", "all")
+        full = self.request.GET.get("full") == "1" and self.request.user.is_superuser
+        ctx.update(board_context(
+            tab=tab if tab in dict(TABS) else "all", org=self.request.GET.get("org", "")[:40],
+            lobby=self.request.GET.get("lobby", "")[:40], full=full,
+        ))
+        ctx["can_see_full"] = self.request.user.is_superuser
         return ctx
 
 
-class ProxyTableView(LoginRequiredMixin, ListView):
-    """GET /proxy/table/ — returns just the table partial for HTMX refresh."""
-    model = ProxyProfile
-    template_name = "proxy/partials/proxy_table.html"
-    context_object_name = "object_list"
-    paginate_by = 25
+class ProxyTableView(LoginRequiredMixin, View):
+    """GET /proxy/table/ — the list lives on one page now."""
 
-    def get_queryset(self):
-        return _build_queryset(self.request)
+    def get(self, request):
+        return redirect("proxy:list")
 
-    def get_context_data(self, **kwargs):
-        ctx = super().get_context_data(**kwargs)
-        ctx["filter_status"] = self.request.GET.get("status", "")
-        ctx["filter_test_result"] = self.request.GET.get("test_result", "")
-        ctx["filter_assigned"] = self.request.GET.get("assigned", "")
-        ctx["filter_country"] = self.request.GET.get("country", "")
-        query = self.request.GET.copy()
-        query.pop("page", None)
-        ctx["querystring_without_page"] = query.urlencode()
-        return ctx
+
+class ProxyReleaseView(LoginRequiredMixin, View):
+    """POST /proxy/<pk>/release/ — N-298: a parked platform proxy becomes free again (only by hand)."""
+
+    def post(self, request, pk):
+        from apps.audit.services import record
+
+        from .ownership import release
+
+        proxy = get_object_or_404(ProxyProfile, pk=pk, lent_to__isnull=True)
+        owner = proxy.owner_account.label if proxy.owner_account_id else (proxy.owner_node.name if proxy.owner_node_id else "")
+        if release(proxy):
+            record("proxyprofile.updated", target=proxy, target_label=f"P{proxy.pk} liberado (era de {owner or 'ninguém'})")
+            message, kind = f"P{proxy.pk} liberado: pode ir para outro lobby.", "success"
+        else:
+            message, kind = f"P{proxy.pk} está em uso e não pode ser liberado.", "error"
+        resp = HttpResponse(status=204)
+        resp["HX-Trigger"] = json.dumps({"toast": {"type": kind, "message": message}, "proxyTableRefresh": True})
+        return resp
 
 
 # ── CRUD ─────────────────────────────────────────────────────────────────────
@@ -182,28 +133,19 @@ class ProxyToggleView(LoginRequiredMixin, View):
 # ── Test single ───────────────────────────────────────────────────────────────
 
 class ProxyTestView(LoginRequiredMixin, View):
-    """POST /proxy/<pk>/test/ — tests one proxy and returns the updated <tr>."""
+    """POST /proxy/<pk>/test/ — tests one proxy; the page reloads its list."""
 
     def post(self, request, pk):
         from .services import test_proxy
 
         proxy = get_object_or_404(ProxyProfile, pk=pk)
         result = test_proxy(proxy)
-
         if result["success"]:
-            toast_msg = f"Proxy OK — IP: {result['ip']} ({result['latency_ms']}ms)"
-            toast_type = "success"
+            toast_msg, toast_type = f"P{proxy.pk} ok ({result['latency_ms']} ms)", "success"
         else:
-            toast_msg = f"Proxy falhou: {result['error']}"
-            toast_type = "error"
-
-        html = render_to_string(
-            "proxy/partials/proxy_row.html",
-            {"proxy": proxy},
-            request=request,
-        )
-        resp = HttpResponse(html, content_type="text/html")
-        resp["HX-Trigger"] = _htmx_toast(toast_msg, toast_type)
+            toast_msg, toast_type = f"P{proxy.pk} falhou: {result['error'][:120]}", "error"
+        resp = HttpResponse(status=204)
+        resp["HX-Trigger"] = json.dumps({"toast": {"type": toast_type, "message": toast_msg}, "proxyTableRefresh": True})
         return resp
 
 

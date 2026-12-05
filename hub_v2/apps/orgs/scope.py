@@ -35,6 +35,7 @@ SCOPES: dict[str, tuple[str, str, bool]] = {
     "piracy.PiracyTarget": ("organization", "org", False),
     "worldintel.PlayerMark": ("organization", "org", False),
     "proxy.ProxyProfile": ("organization", "org", False),
+    "proxy.ProxyPeriod": ("organization", "org", False),
     # by GameForge account
     "accounts.GameAccount": ("account", "account", False),
     "jobs.Workflow": ("account", "account", False),

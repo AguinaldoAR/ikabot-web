@@ -1,4 +1,4 @@
-{% extends "base_list.html" %}
+{% extends base_template|default:"base.html" %}
 
 {% block title %}Proxies{% endblock %}
 
@@ -6,139 +6,226 @@
   <span class="mx-1">/</span> <span class="text-ink">Proxies</span>
 {% endblock %}
 
-{% block page_title %}Proxies{% endblock %}
-{% block page_subtitle %}Gerenciar proxies manuais e sincronizados com Webshare.io &middot; {% if proxy_maintenance.at %}Verificação automática: {{ proxy_maintenance.at|date:"d/m H:i" }} ({{ proxy_maintenance.passed }} de {{ proxy_maintenance.tested }} ok{% if proxy_maintenance.replaced %}, {{ proxy_maintenance.replaced }} troca{{ proxy_maintenance.replaced|pluralize }}{% endif %}){% if proxy_maintenance.without %} &middot; <span style="color: var(--ik-bad);">sem proxy livre para: {{ proxy_maintenance.without|join:", " }}</span>{% endif %}{% else %}a verificação automática ainda não rodou{% endif %}{% endblock %}
+{% block content %}
+{# N-298: todos os proxies de todas as organizações — dono, situação, por lobby e o histórico de endereços #}
+<style>
+  .px-head { display:flex; align-items:flex-start; justify-content:space-between; flex-wrap:wrap; gap:12px; margin-bottom:16px; }
+  .px-head h1 { font-size:1.5rem; font-weight:700; color:var(--ik-ink); }
+  .px-head p { font-size:.85rem; color:#8a7b66; margin-top:2px; }
+  .px-acts { display:flex; gap:8px; flex-wrap:wrap; align-items:center; }
+  .px-sum { display:grid; grid-template-columns:repeat(auto-fit, minmax(170px, 1fr)); gap:12px; margin-bottom:14px; }
+  .px-stat { display:flex; gap:12px; align-items:center; padding:14px 16px; border-radius:14px; border:1px solid var(--ik-line); border-left:4px solid var(--c); background:rgba(255,253,248,.95); }
+  .px-stat > i { font-size:22px; color:var(--c); }
+  .px-l { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:#8a7b66; font-weight:600; }
+  .px-v { font-family:Rajdhani, sans-serif; font-size:26px; font-weight:700; line-height:1; color:#2b2117; }
+  .px-s { font-size:11px; color:#8a7b66; margin-top:2px; }
+  .px-bar { height:6px; border-radius:9999px; background:rgba(214,203,184,.5); overflow:hidden; margin-top:6px; display:flex; }
+  .px-pill { display:inline-flex; align-items:center; gap:5px; height:20px; padding:0 8px; border-radius:9999px; font-size:11px; font-weight:600; background:rgba(79,134,185,.12); color:#2f5f8a; white-space:nowrap; }
+  .px-pill.lobby { background:rgba(139,94,52,.12); color:#6b4423; }
+  .px-pill.bad { background:#fee2e2; color:#b91c1c; }
+  .px-pill.ok { background:rgba(22,163,74,.12); color:#15803d; }
+  .px-pill.mute { background:rgba(156,163,175,.18); color:#4b5563; }
+  .px-pill.warn { background:#fef3c7; color:#92400e; }
+  .px-pill.org { background:rgba(124,58,237,.1); color:#6d28d9; }
+  .px-ip { font-family:ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; }
+  .px-lab { font-weight:700; font-family:ui-monospace, monospace; }
+  .px-card { border-radius:16px; border:1px solid var(--ik-line); background:rgba(255,253,248,.95); padding:14px 16px 10px; margin-bottom:14px; }
+  .px-card h3 { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:700; color:#2b2117; margin-bottom:10px; flex-wrap:wrap; }
+  .px-card h3 small { font-weight:500; color:#8a7b66; font-size:12px; }
+  .px-alert { display:grid; grid-template-columns:40px minmax(0,1fr) auto; gap:14px; align-items:center; padding:12px 16px; border-radius:14px; border:1px solid #f3c4bb; border-left:4px solid #b91c1c; background:#fff5f3; margin-bottom:10px; }
+  .px-alert .ic { width:40px; height:40px; border-radius:12px; display:grid; place-items:center; background:#fee2e2; color:#b91c1c; font-size:18px; }
+  .px-alert .t1 { font-weight:700; color:#2b2117; font-size:14px; }
+  .px-alert .m { font-size:12px; color:#6b5c48; margin-top:4px; display:flex; flex-wrap:wrap; gap:4px 8px; align-items:center; }
+  .px-slots { display:grid; grid-template-columns:repeat(auto-fill, minmax(260px, 1fr)); gap:10px; }
+  .px-slot { border:1px solid var(--ik-line); border-radius:12px; padding:10px 12px; background:#fffdf8; }
+  .px-slot .h { display:flex; justify-content:space-between; align-items:center; gap:6px; margin-bottom:8px; font-size:13px; font-weight:700; color:#2b2117; }
+  .px-slot .h small { font-weight:500; color:#8a7b66; font-size:11px; text-align:right; }
+  .px-pos { display:grid; grid-template-columns:26px minmax(0,1fr) auto; gap:8px; align-items:center; font-size:12px; padding:3px 0; }
+  .px-pos .n { width:22px; height:22px; border-radius:7px; display:grid; place-items:center; font-size:11px; font-weight:700; background:rgba(79,134,185,.12); color:#2f5f8a; }
+  .px-pos.empty { color:#9ca3af; }
+  .px-pos.empty .n { background:rgba(156,163,175,.15); color:#9ca3af; }
+  .px-foot { margin-top:6px; font-size:11px; color:#8a7b66; }
+  .px-chips { display:flex; gap:6px; flex-wrap:wrap; align-items:center; margin:2px 0 12px; }
+  .px-chip { height:28px; padding:0 12px; border-radius:9999px; font-size:12px; font-weight:600; border:1px solid var(--ik-line); background:#fffdf8; color:#5b4a36; display:inline-flex; align-items:center; gap:6px; }
+  .px-chip.on { background:var(--ik-sea, #4f86b9); color:#fff; border-color:transparent; }
+  .px-chip b { font-weight:700; opacity:.75; }
+  .px-sel { height:28px; border-radius:9999px; font-size:12px; border:1px solid var(--ik-line); background:#fffdf8; color:#5b4a36; padding:0 10px; }
+  table.px-t { width:100%; border-collapse:separate; border-spacing:0; font-size:12px; }
+  .px-t th { text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#8a7b66; font-weight:600; padding:6px 10px; border-bottom:1px solid var(--ik-line); white-space:nowrap; }
+  .px-t td { padding:8px 10px; border-bottom:1px solid rgba(214,203,184,.5); color:#2b2117; vertical-align:middle; }
+  .px-t tr.row { cursor:pointer; }
+  .px-t tr.row:hover td { background:rgba(79,134,185,.05); }
+  .px-t tr.two td { background:#fff5f3; }
+  .px-t tr.open td { background:rgba(79,134,185,.07); border-bottom:0; }
+  .px-hist { padding:4px 10px 14px 46px !important; background:rgba(79,134,185,.04) !important; }
+  .px-tl { display:flex; flex-direction:column; border-left:2px solid var(--ik-line); margin-left:6px; }
+  .px-tl-it { position:relative; padding:5px 0 5px 16px; display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; font-size:12px; color:#2b2117; }
+  .px-tl-it::before { content:""; position:absolute; left:-6px; top:10px; width:10px; height:10px; border-radius:50%; background:#fff; border:2px solid var(--c, #4f86b9); }
+  .px-tl-it.now::before { background:var(--c, #4f86b9); }
+  .px-tl-it .when { color:#8a7b66; min-width:150px; }
+  .px-tl-it small { color:#8a7b66; }
+  .px-chev { color:#8a7b66; transition:.15s; display:inline-block; }
+  tr.open .px-chev { transform:rotate(90deg); }
+  .px-switch { display:inline-flex; align-items:center; gap:8px; font-size:12px; color:#5b4a36; text-decoration:none; }
+  .px-switch .k { width:34px; height:20px; border-radius:9999px; background:#d6cbb8; position:relative; transition:.15s; }
+  .px-switch .k::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition:.15s; }
+  .px-switch.on .k { background:var(--ik-sea, #4f86b9); }
+  .px-switch.on .k::after { left:16px; }
+  .px-do { display:flex; gap:4px; justify-content:flex-end; }
+  @media (max-width: 760px) { .px-hide { display:none; } .px-hist { padding-left:12px !important; } .px-alert { grid-template-columns:40px minmax(0,1fr); } .px-alert > a { grid-column: 1 / -1; justify-self:start; } }
+</style>
 
-{% block page_actions %}
-<a href="{% url 'proxy:create' %}" class="btn btn-primary btn-sm">
-  <i class="bi bi-plus-lg"></i> Novo Proxy
-</a>
-
-<button
-  type="button"
-  onclick="openConfirm({
-    title: 'Testar todos os proxies',
-    message: 'Testar todos os proxies ativos? Falhas serão inativadas e nós reatribuídos automaticamente.',
-    style: 'primary',
-    confirmLabel: 'Testar',
-    onConfirm: () => htmx.ajax('POST', '{% url "proxy:test-all" %}', { swap: 'none' })
-  })"
-  class="btn btn-secondary btn-sm"
-  title="Testar todos os proxies ativos">
-  <i class="bi bi-lightning-charge"></i> Testar Todos
-</button>
-
-<button
-  hx-post="{% url 'proxy:sync' %}"
-  hx-swap="none"
-  hx-indicator="#sync-spinner"
-  class="btn btn-secondary btn-sm relative"
-  title="Sincronizar com Webshare.io">
-  <span id="sync-spinner" class="htmx-indicator absolute inset-0 flex items-center justify-center bg-white/70 rounded">
-    <i class="bi bi-arrow-repeat animate-spin text-xs"></i>
-  </span>
-  <i class="bi bi-arrow-repeat"></i> Sincronizar Webshare
-</button>
-{% endblock %}
-
-{% block filter_dropdown %}
-<div x-data="{ filterOpen: false }" class="relative">
-  <button @click="filterOpen = !filterOpen" class="btn btn-secondary btn-sm relative" type="button">
-    <i class="bi bi-funnel"></i> Filtros
-    {% if request.GET.status or request.GET.test_result or request.GET.assigned or request.GET.country %}
-    <span class="filter-badge"></span>
+<div class="px-head">
+  <div>
+    <h1>Proxies</h1>
+    <p>{% if proxy_maintenance.at %}Verificação automática: {{ proxy_maintenance.at|date:"d/m H:i" }} ({{ proxy_maintenance.passed }} de {{ proxy_maintenance.tested }} ok{% if proxy_maintenance.replaced %}, {{ proxy_maintenance.replaced }} troca{{ proxy_maintenance.replaced|pluralize }}{% endif %}){% if proxy_maintenance.without %} &middot; <span style="color: var(--ik-bad);">sem proxy livre para: {{ proxy_maintenance.without|join:", " }}</span>{% endif %}{% else %}a verificação automática ainda não rodou{% endif %}</p>
+  </div>
+  <div class="px-acts">
+    {% if can_see_full %}
+    <a class="px-switch {% if full %}on{% endif %}" hx-boost="false" role="switch" aria-checked="{% if full %}true{% else %}false{% endif %}"
+       href="{{ request.path }}?tab={{ tab }}&amp;org={{ org|urlencode }}&amp;lobby={{ lobby|urlencode }}{% if not full %}&amp;full=1{% endif %}"><span class="k"></span> IP completo</a>
     {% endif %}
-  </button>
-  <div x-show="filterOpen" x-cloak
-       x-transition:enter="transition ease-out duration-150"
-       x-transition:enter-start="opacity-0 scale-95"
-       x-transition:enter-end="opacity-100 scale-100"
-       x-transition:leave="transition ease-in duration-100"
-       x-transition:leave-start="opacity-100 scale-100"
-       x-transition:leave-end="opacity-0 scale-95"
-       @click.away="filterOpen = false"
-       class="filter-panel right-0">
-    <h3 class="text-sm font-semibold text-ink mb-3">Filtros</h3>
-    <div class="grid grid-cols-1 gap-3">
-      <div>
-        <label class="filter-panel-label">Status</label>
-        <select name="status" class="filter-select"
-                hx-get="{% url 'proxy:list' %}"
-                hx-target="#table-content"
-                hx-swap="innerHTML"
-                hx-trigger="change"
-                hx-include=".filter-panel [name]">
-          <option value="">Todos</option>
-          <option value="active" {% if request.GET.status == "active" %}selected{% endif %}>Ativos</option>
-          <option value="inactive" {% if request.GET.status == "inactive" %}selected{% endif %}>Inativos</option>
-        </select>
-      </div>
-      <div>
-        <label class="filter-panel-label">Resultado do teste</label>
-        <select name="test_result" class="filter-select"
-                hx-get="{% url 'proxy:list' %}"
-                hx-target="#table-content"
-                hx-swap="innerHTML"
-                hx-trigger="change"
-                hx-include=".filter-panel [name]">
-          <option value="">Qualquer</option>
-          <option value="ok" {% if request.GET.test_result == "ok" %}selected{% endif %}>OK</option>
-          <option value="fail" {% if request.GET.test_result == "fail" %}selected{% endif %}>Falha</option>
-          <option value="untested" {% if request.GET.test_result == "untested" %}selected{% endif %}>Não testado</option>
-        </select>
-      </div>
-      <div>
-        <label class="filter-panel-label">Atribuição</label>
-        <select name="assigned" class="filter-select"
-                hx-get="{% url 'proxy:list' %}"
-                hx-target="#table-content"
-                hx-swap="innerHTML"
-                hx-trigger="change"
-                hx-include=".filter-panel [name]">
-          <option value="">Todos</option>
-          <option value="yes" {% if request.GET.assigned == "yes" %}selected{% endif %}>Com nó</option>
-          <option value="no" {% if request.GET.assigned == "no" %}selected{% endif %}>Livre</option>
-        </select>
-      </div>
-      {% if country_choices %}
-      <div>
-        <label class="filter-panel-label">País</label>
-        <select name="country" class="filter-select"
-                hx-get="{% url 'proxy:list' %}"
-                hx-target="#table-content"
-                hx-swap="innerHTML"
-                hx-trigger="change"
-                hx-include=".filter-panel [name]">
-          <option value="">Todos</option>
-          {% for code in country_choices %}
-          <option value="{{ code }}" {% if request.GET.country == code %}selected{% endif %}>{{ code }}</option>
-          {% endfor %}
-        </select>
-      </div>
-      {% endif %}
-    </div>
-    <div class="flex justify-between items-center mt-4 pt-3" style="border-top: 1px solid var(--ik-line);">
-      <a href="{% url 'proxy:list' %}" class="text-sm text-muted hover:text-ink">Limpar filtros</a>
-      <button type="button" @click="filterOpen = false" class="btn btn-primary btn-sm">Fechar</button>
-    </div>
+    <a href="{% url 'proxy:create' %}" class="btn btn-secondary btn-sm"><i class="bi bi-plus-lg"></i> Novo Proxy</a>
+    <button type="button" class="btn btn-secondary btn-sm" title="Testar todos os proxies ativos"
+            onclick="openConfirm({title: 'Testar todos os proxies', message: 'Testar todos os proxies ativos? Falhas serão inativadas e nós reatribuídos automaticamente.', style: 'primary', confirmLabel: 'Testar', onConfirm: () => htmx.ajax('POST', '{% url "proxy:test-all" %}', { swap: 'none' })})">
+      <i class="bi bi-lightning-charge"></i> Testar Todos</button>
+    <button hx-post="{% url 'proxy:sync' %}" hx-swap="none" hx-indicator="#sync-spinner" class="btn btn-secondary btn-sm relative" title="Sincronizar com Webshare.io">
+      <span id="sync-spinner" class="htmx-indicator absolute inset-0 flex items-center justify-center bg-white/70 rounded"><i class="bi bi-arrow-repeat animate-spin text-xs"></i></span>
+      <i class="bi bi-arrow-repeat"></i> Sincronizar Webshare</button>
   </div>
 </div>
-{% endblock %}
 
-{% block table_content %}
-{% include "proxy/partials/proxy_table.html" %}
+<div class="px-sum">
+  <div class="px-stat" style="--c:#15803d;"><i class="bi bi-box-seam"></i><div style="flex:1; min-width:0;"><p class="px-l">Livres</p><p class="px-v">{{ stock.free }}</p><p class="px-s">nunca usados · plataforma</p>
+    <div class="px-bar"><span style="width:{{ stock.pct.free }}%;background:#15803d"></span><span style="width:{{ stock.pct.used }}%;background:#8b5e34"></span><span style="width:{{ stock.pct.parked }}%;background:#9ca3af"></span></div></div></div>
+  <div class="px-stat" style="--c:#8b5e34;"><i class="bi bi-person-badge"></i><div><p class="px-l">Em uso</p><p class="px-v">{{ stock.used }}</p><p class="px-s">{{ stock.lobbies }} lobb{{ stock.lobbies|pluralize:"y,ies" }}{% if stock.nodes %} · {{ stock.nodes }} de nó{% endif %}</p></div></div>
+  <div class="px-stat" style="--c:#6b7280;"><i class="bi bi-pause-circle"></i><div><p class="px-l">Parados</p><p class="px-v">{{ stock.parked }}</p><p class="px-s">liberados, presos ao dono</p></div></div>
+  <div class="px-stat" style="--c:#7c3aed;"><i class="bi bi-arrow-left-right"></i><div><p class="px-l">Trocas do provedor</p><p class="px-v">{{ stock.rotated }}</p><p class="px-s">endereços trocados em 30 dias</p></div></div>
+</div>
+
+{% for alert in alerts %}
+<div class="px-alert">
+  <span class="ic"><i class="bi bi-people-fill"></i></span>
+  <div style="min-width:0;"><p class="t1">{{ alert.title }}</p>
+    <p class="m">{% for p in alert.people %}<span class="px-pill lobby">{{ p.label }}</span>{% if p.from %}<span>{{ p.from|date:"d/m" }}{% if p.now %} → agora{% else %} → {{ p.to|date:"d/m" }}{% endif %}</span>{% endif %}{% if not forloop.last %}<span>·</span>{% endif %}{% endfor %}
+      {% if alert.keeps %}<span>· fica com <b>{{ alert.keeps }}</b>, não vai para outro</span>{% endif %}</p></div>
+  <a class="btn btn-secondary btn-sm" href="{% url 'diplomacy:ip-history' %}"><i class="bi bi-clock-history"></i> Histórico de IP</a>
+</div>
+{% endfor %}
+{% if more_alerts %}<p class="text-xs text-muted" style="margin:-4px 0 12px;">e mais {{ more_alerts }} — filtro "Mais de 1 lobby".</p>{% endif %}
+
+{% if lobby_cards %}
+<div class="px-card">
+  <h3><i class="bi bi-diagram-3"></i> Por lobby <small>novo proxy só quando nenhum dos reservados funciona</small></h3>
+  <div class="px-slots">
+    {% for card in lobby_cards %}
+    <div class="px-slot">
+      <div class="h"><span>{{ card.account.label }}{% if card.org %} <span class="px-pill org">{{ card.org }}</span>{% endif %}</span>
+        <small>{% if card.node %}{{ card.node }} · {% endif %}{{ card.games }} conta{{ card.games|pluralize }}</small></div>
+      {% for s in card.slots %}
+        {% if s.empty %}
+        <div class="px-pos empty"><span class="n">{{ s.position }}º</span><span>{{ s.hint }}</span><span></span></div>
+        {% else %}
+        <div class="px-pos"><span class="n">{{ s.position }}º</span>
+          <span><span class="px-lab">{{ s.label }}</span> <span class="px-ip">{{ s.address }}</span>{% if s.multi %} <span class="px-pill bad">+1 lobby</span>{% endif %}</span>
+          <span class="px-pill {% if s.use == 'em uso' %}ok{% elif s.use == 'reserva' %}mute{% else %}bad{% endif %}">{{ s.use }}</span></div>
+        {% endif %}
+      {% endfor %}
+      {% if card.parked or card.left %}<div class="px-foot">
+        {% if card.parked %}parados: {{ card.parked|join:", " }}{% endif %}
+        {% if card.left %}{% if card.parked %} · {% endif %}<span style="color:#b91c1c;">{% for l in card.left %}{{ l.label }} → hoje de {{ l.now }}{% if not forloop.last %}, {% endif %}{% endfor %}</span>{% endif %}
+      </div>{% endif %}
+    </div>
+    {% endfor %}
+  </div>
+</div>
+{% endif %}
+
+<div class="px-card">
+  <h3><i class="bi bi-hdd-network"></i> Proxies <small>clique numa linha para ver os endereços que ele já teve</small></h3>
+  <div class="px-chips">
+    {% for key, label, count in tabs %}
+    <a class="px-chip {% if tab == key %}on{% endif %}" href="?tab={{ key }}&amp;org={{ org|urlencode }}&amp;lobby={{ lobby|urlencode }}{% if full %}&amp;full=1{% endif %}">{{ label }} <b>{{ count }}</b></a>
+    {% endfor %}
+    <form method="get" style="display:flex; gap:6px; flex-wrap:wrap;">
+      <input type="hidden" name="tab" value="{{ tab }}">{% if full %}<input type="hidden" name="full" value="1">{% endif %}
+      <select name="org" class="px-sel" onchange="this.form.requestSubmit()" aria-label="Organização">
+        <option value="">Todas as organizações</option>
+        <option value="platform" {% if org == 'platform' %}selected{% endif %}>Plataforma</option>
+        <option value="lent" {% if org == 'lent' %}selected{% endif %}>Emprestados</option>
+        {% for key, label in org_choices %}<option value="{{ key }}" {% if org == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+      <select name="lobby" class="px-sel" onchange="this.form.requestSubmit()" aria-label="Lobby">
+        <option value="">Todos os lobbies</option>
+        {% for key, label in lobby_choices %}<option value="{{ key }}" {% if lobby == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+      </select>
+    </form>
+  </div>
+  <div style="overflow-x:auto;">
+  <table class="px-t">
+    <thead><tr><th style="width:22px"></th><th>Proxy</th><th>Endereço</th><th>Organização</th><th>Dono</th><th>Situação</th><th class="px-hide">País</th><th class="px-hide">Teste</th><th class="px-hide">Latência</th><th></th></tr></thead>
+    {% for r in rows %}
+    <tbody x-data="{ open: false }">
+      <tr class="row {% if r.lobbies > 1 %}two{% endif %}" :class="open && 'open'" @click="open = !open">
+        <td><i class="bi bi-chevron-right px-chev"></i></td>
+        <td class="px-lab">{{ r.label }}</td>
+        <td class="px-ip">{{ r.address }}</td>
+        <td><span class="px-pill {% if r.org_key == 'platform' %}mute{% else %}org{% endif %}">{{ r.org_label }}</span></td>
+        <td>{% if r.owner %}<span class="px-pill lobby">{{ r.owner }}</span>{% else %}<span class="text-muted">—</span>{% endif %}
+          {% if r.lobbies > 1 %} <span class="px-pill bad">{{ r.lobbies }} lobbies{% if r.orgs > 1 %} · {{ r.orgs }} org.{% endif %}</span>{% endif %}</td>
+        <td><span class="px-pill {% if r.kind == 'used' and r.use != 'falha' %}{% if r.use == 'reserva' %}mute{% else %}ok{% endif %}{% elif r.kind == 'parked' %}warn{% elif r.kind == 'gone' or r.use == 'falha' %}bad{% else %}ok{% endif %}">{{ r.situation }}</span>
+          {% if r.rotations %} <span class="px-pill" style="background:rgba(124,58,237,.1);color:#6d28d9;" title="trocas de endereço em 30 dias"><i class="bi bi-arrow-left-right"></i> {{ r.rotations }}</span>{% endif %}</td>
+        <td class="px-hide">{{ r.proxy.country_code|default:"—" }}</td>
+        <td class="px-hide">{% if r.proxy.last_test_status %}<span class="px-pill ok" title="{{ r.proxy.last_test_at|date:'d/m H:i' }}">ok</span>{% elif r.proxy.last_test_status is None %}<span class="px-pill mute">—</span>{% else %}<span class="px-pill bad" title="{{ r.proxy.last_test_at|date:'d/m H:i' }}">falha</span>{% endif %}</td>
+        <td class="px-hide">{% if r.proxy.last_test_latency_ms is not None %}{{ r.proxy.last_test_latency_ms }} ms{% else %}—{% endif %}</td>
+        <td @click.stop>
+          {% if r.editable %}
+          <div class="px-do">
+            {% if r.releasable %}
+            <button type="button" class="btn btn-secondary btn-sm" title="Liberar para outro lobby"
+                    onclick="openConfirm({title: 'Liberar {{ r.label }}', message: '{{ r.label }} é de {{ r.owner|escapejs }}. Liberar deixa ele ir para outro lobby (o histórico fica).', style: 'danger', confirmLabel: 'Liberar', onConfirm: () => htmx.ajax('POST', '{% url 'proxy:release' r.proxy.pk %}', {swap: 'none'})})">
+              <i class="bi bi-unlock"></i></button>
+            {% endif %}
+            <button type="button" class="btn btn-secondary btn-sm" title="Testar" onclick="htmx.ajax('POST', '{% url 'proxy:test' r.proxy.pk %}', {swap: 'none'})"><i class="bi bi-lightning"></i></button>
+            <a href="{% url 'proxy:edit' r.proxy.pk %}" class="btn btn-secondary btn-sm" title="Editar"><i class="bi bi-pencil"></i></a>
+            <button type="button" class="btn btn-secondary btn-sm" title="{% if r.proxy.active %}Desativar{% else %}Ativar{% endif %}"
+                    onclick="openConfirm({title: '{% if r.proxy.active %}Desativar{% else %}Ativar{% endif %} {{ r.label }}', message: '{% if r.proxy.active %}Desativar{% else %}Ativar{% endif %} o proxy {{ r.label }}?', style: '{% if r.proxy.active %}danger{% else %}primary{% endif %}', confirmLabel: '{% if r.proxy.active %}Desativar{% else %}Ativar{% endif %}', onConfirm: () => htmx.ajax('POST', '{% url 'proxy:toggle' r.proxy.pk %}', {swap: 'none'})})">
+              <i class="bi {% if r.proxy.active %}bi-pause-circle{% else %}bi-play-circle{% endif %}"></i></button>
+            <button type="button" class="btn btn-danger btn-sm" title="Excluir"
+                    onclick="openConfirm({title: 'Excluir {{ r.label }}', message: 'Excluir o proxy {{ r.label }}?{% if r.proxy.assigned_node %} O nó {{ r.proxy.assigned_node.name|escapejs }} ficará sem proxy.{% endif %} O histórico dele fica.', style: 'danger', confirmLabel: 'Excluir', onConfirm: () => htmx.ajax('POST', '{% url 'proxy:delete' r.proxy.pk %}', {swap: 'none'})})">
+              <i class="bi bi-trash"></i></button>
+          </div>
+          {% else %}<span class="text-muted" title="do cliente: só ver"><i class="bi bi-lock"></i></span>{% endif %}
+        </td>
+      </tr>
+      <tr x-show="open" x-cloak><td colspan="10" class="px-hist">
+        {% if r.timeline %}
+        <div class="px-tl">
+          {% for t in r.timeline %}
+          <div class="px-tl-it {% if not t.end %}now{% endif %}" style="--c:{{ t.color }}">
+            <span class="when">{{ t.start|date:"d/m/y H:i" }} → {% if t.end %}{{ t.end|date:"d/m/y H:i" }}{% else %}agora{% endif %}</span>
+            <span class="px-ip">{{ t.address }}</span>
+            {% if t.code == 'free' %}<span class="px-pill ok">livre</span>{% elif t.code == 'parked' %}<span class="px-pill warn">parado{% if t.holder %} · {{ t.holder }}{% endif %}</span>{% elif t.code == 'gone' %}<span class="px-pill bad">fora da lista</span>{% elif t.holder %}<span class="px-pill lobby">{{ t.holder }}</span>{% endif %}
+            {% if t.lent %}<span class="px-pill org">emprestado</span>{% endif %}
+            {% if t.note %}<small>{{ t.note }}</small>{% endif %}
+          </div>
+          {% endfor %}
+        </div>
+        {% if r.more %}<p class="text-xs text-muted" style="margin:6px 0 0 22px;">e mais {{ r.more }} período{{ r.more|pluralize }} antigos</p>{% endif %}
+        {% else %}<p class="text-xs text-muted">Sem histórico ainda.</p>{% endif %}
+      </td></tr>
+    </tbody>
+    {% empty %}
+    <tbody><tr><td colspan="10" class="text-muted text-center" style="padding:24px;">Nenhum proxy neste filtro.</td></tr></tbody>
+    {% endfor %}
+  </table>
+  </div>
+</div>
 
 <script>
-(function () {
-  function refreshProxyTable() {
-    var params = new URLSearchParams();
-    document.querySelectorAll('.filter-panel [name]').forEach(function (el) {
-      if (el.value) params.set(el.name, el.value);
-    });
-    var url = '{% url "proxy:list" %}' + (params.toString() ? '?' + params.toString() : '');
-    htmx.ajax('GET', url, { target: '#table-content', swap: 'innerHTML' });
+  if (!window.__pxRefresh) {
+    window.__pxRefresh = true;
+    window.addEventListener('proxyTableRefresh', function () { if (location.pathname.indexOf('/proxy') === 0) location.reload(); });
   }
-  window.addEventListener('proxyTableRefresh', refreshProxyTable);
-})();
 </script>
 {% endblock %}

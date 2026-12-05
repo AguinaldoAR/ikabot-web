@@ -1,0 +1,262 @@
+"""N-298: everything /proxy/ draws. The platform's page sees every organization's proxies."""
+from __future__ import annotations
+
+from collections import defaultdict
+from datetime import timedelta
+
+from django.utils import timezone
+
+TABS = [("all", "Todos"), ("free", "Livres"), ("used", "Em uso"), ("parked", "Parados"),
+        ("rotated", "Trocados"), ("multi", "Mais de 1 lobby"), ("gone", "Fora da lista")]
+COLORS = ["#4f86b9", "#8b5e34", "#0f766e", "#b7893a", "#be185d", "#7c3aed", "#15803d", "#c2410c"]
+
+
+def _mask(ip: str) -> str:
+    from apps.diplomacy.exit_ips import mask
+
+    return mask(ip)
+
+
+def _merge(periods: list) -> list:
+    """Oldest first; stretches with the same address, state and holder become one."""
+    merged = []
+    for period in sorted(periods, key=lambda p: p.started_at):
+        key = (period.address, period.state, period.account_id, period.node_id if not period.account_id else None, period.lent)
+        last = merged[-1] if merged else None
+        if last is not None and last["key"] == key:
+            last["end"] = None if period.ended_at is None or last["end"] is None else max(last["end"], period.ended_at)
+            last["imported"] = last["imported"] and period.source == "import"
+            continue
+        merged.append({"key": key, "address": period.address, "state": period.state, "account_id": period.account_id,
+                       "account_label": period.account_label, "node_label": period.node_label, "lent": period.lent,
+                       "start": period.started_at, "end": period.ended_at, "imported": period.source == "import"})
+    for item in merged:
+        if item["end"] is None and any(other["start"] > item["start"] for other in merged if other is not item):
+            later = [other["start"] for other in merged if other["start"] > item["start"]]
+            item["end"] = min(later)              # an imported stretch never stays open past the next one
+    return merged
+
+
+def board_context(*, tab="all", org="", lobby="", full=False, now=None) -> dict:
+    from apps.accounts.models import Account, GameAccount
+    from apps.diplomacy.models import ExitIPRecord
+    from apps.orgs.services import default_organization
+
+    from .maintenance import last_result, last_run
+    from .models import AccountProxyReservation, ProxyPeriod, ProxyProfile
+
+    now = now or timezone.now()
+    since = now - timedelta(days=30)
+    platform_id = default_organization().pk
+    show = (lambda ip: ip) if full else _mask
+
+    proxies = list(ProxyProfile._base_manager.select_related(
+        "organization", "assigned_node", "lent_to", "owner_account", "owner_node").order_by("pk"))
+    accounts = {a.pk: a for a in Account._base_manager.select_related("organization", "node")}
+    games = defaultdict(int)
+    for account_id in GameAccount._base_manager.values_list("account_id", flat=True):
+        games[account_id] += 1
+
+    # reservations: 1st, 2nd, 3rd of each lobby; the first one that works is the one in use
+    by_account = defaultdict(list)
+    for reservation in (AccountProxyReservation._base_manager.select_related("proxy_profile")
+                        .order_by("created_at", "proxy_profile__address")):
+        by_account[reservation.account_id].append(reservation.proxy_profile)
+    slot_of = {}
+    for account_id, held in by_account.items():
+        in_use = next((p.pk for p in held if p.active and p.last_test_status is True), None)
+        for position, proxy in enumerate(held, start=1):
+            works = proxy.active and proxy.last_test_status is True
+            slot_of[proxy.pk] = {"account_id": account_id, "position": position,
+                                 "use": "em uso" if proxy.pk == in_use else ("reserva" if works else "falha")}
+
+    # who used what: the proxies' own history and the IP history (N-297)
+    periods = defaultdict(list)
+    for period in ProxyPeriod._base_manager.all():
+        if period.proxy_id:
+            periods[period.proxy_id].append(period)
+    lobbies_of = defaultdict(set)          # proxy pk -> accounts that used it
+    lobbies_at = defaultdict(set)          # address -> accounts that left through it
+    spans = defaultdict(lambda: defaultdict(list))   # proxy pk -> account -> [start, end]
+    for proxy_id, items in periods.items():
+        for period in items:
+            if period.account_id and not period.released:
+                lobbies_of[proxy_id].add(period.account_id)
+                lobbies_at[period.address].add(period.account_id)
+                spans[proxy_id][period.account_id].append((period.started_at, period.ended_at or now))
+    label_pk = {f"P{p.pk}": p.pk for p in proxies}
+    released = {p.proxy_id for items in periods.values() for p in items if p.released}
+    for label, account_id, ip, first, last in ExitIPRecord._base_manager.values_list(
+            "proxy_label", "account_id", "ip", "first_seen", "last_seen"):
+        pk = label_pk.get(label)
+        if pk is not None and pk not in released:
+            lobbies_of[pk].add(account_id)
+            spans[pk][account_id].append((first, last))
+        lobbies_at[ip].add(account_id)
+
+    from apps.orgs.models import Organization
+
+    org_names = dict(Organization.objects.values_list("pk", "name"))
+
+    def org_name(organization_id):
+        if organization_id == platform_id:
+            return "Plataforma"
+        return org_names.get(organization_id) or "Cliente"
+
+    def account_label(account_id):
+        account = accounts.get(account_id)
+        return account.label if account else "conta apagada"
+
+    rows, counts, color_of = [], defaultdict(int), {}
+    stock = {"free": 0, "used": 0, "parked": 0, "gone": 0, "rotated": 0, "nodes": 0, "lobbies": set()}
+    org_choices = {}
+    for proxy in proxies:
+        history = _merge(periods.get(proxy.pk, []))
+        rotations = sum(1 for before, after in zip(history, history[1:])
+                        if after["address"] != before["address"] and after["start"] >= since)
+        users = lobbies_of[proxy.pk] | lobbies_at.get(proxy.address, set())
+        user_orgs = {accounts[a].organization_id for a in users if a in accounts}
+        slot = slot_of.get(proxy.pk)
+        if not proxy.active:
+            kind, situation = "gone", "fora da lista"
+        elif slot:
+            kind, situation = "used", f"{slot['position']}º · {slot['use']}"
+        elif proxy.assigned_node_id:
+            kind, situation = "used", f"de nó · {proxy.assigned_node.name}"
+        elif proxy.owned_since:
+            kind, situation = "parked", "parado"
+        else:
+            kind, situation = "free", "livre"
+        holder_id = slot["account_id"] if slot else proxy.owner_account_id
+        if holder_id:
+            owner = account_label(holder_id)
+        elif proxy.assigned_node_id or proxy.owner_node_id:
+            owner = "nó " + (proxy.assigned_node.name if proxy.assigned_node_id else proxy.owner_node.name)
+        else:
+            owner = ""
+        if proxy.lent_to_id:
+            org_key, org_label = "lent", f"Emprestado · {org_name(proxy.organization_id)}"
+        elif proxy.organization_id == platform_id:
+            org_key, org_label = "platform", "Plataforma"
+        else:
+            org_key, org_label = str(proxy.organization_id), org_name(proxy.organization_id)
+            org_choices[org_key] = org_label
+        ours = proxy.organization_id == platform_id or proxy.lent_to_id
+        if ours:
+            stock[kind] += 1
+            stock["rotated"] += rotations
+            if kind == "used" and holder_id:
+                stock["lobbies"].add(holder_id)
+            elif kind == "used":
+                stock["nodes"] += 1
+        tags = set()
+        if kind != "gone":
+            tags.add(kind)
+        else:
+            tags.add("gone")
+        if rotations:
+            tags.add("rotated")
+        if len(users) > 1:
+            tags.add("multi")
+        timeline = []
+        for index, item in enumerate(reversed(history)):
+            older = history[len(history) - index - 2] if len(history) - index - 2 >= 0 else None
+            holder = item["account_label"] or (("nó " + item["node_label"]) if item["node_label"] else "")
+            note = []
+            if older is not None and older["address"] != item["address"]:
+                note.append("troca do provedor")
+            if item["imported"]:
+                note.append("do Histórico de IP")
+            timeline.append({"start": item["start"], "end": item["end"], "address": show(item["address"]),
+                             "state": dict(ProxyPeriod.STATES).get(item["state"], item["state"]), "code": item["state"],
+                             "holder": holder, "lent": item["lent"], "note": " · ".join(note),
+                             "color": color_of.setdefault(item["account_id"], COLORS[len(color_of) % len(COLORS)])
+                             if item["account_id"] else "#9ca3af"})
+        rows.append({
+            "proxy": proxy, "label": f"P{proxy.pk}", "address": show(proxy.address), "kind": kind,
+            "situation": situation, "use": slot["use"] if slot else "", "owner": owner, "holder_id": holder_id,
+            "org_key": org_key, "org_label": org_label, "tags": tags,
+            "lobbies": len(users), "orgs": len(user_orgs), "rotations": rotations,
+            "editable": proxy.organization_id == platform_id and not proxy.lent_to_id,
+            "releasable": kind == "parked" and proxy.organization_id == platform_id and not proxy.lent_to_id,
+            "timeline": timeline[:14], "more": max(0, len(timeline) - 14),
+            "spans": {a: (min(s for s, _ in v), max(e for _, e in v)) for a, v in spans[proxy.pk].items()},
+            "users": users,
+        })
+
+    # filters
+    def keep_org(row):
+        return not org or row["org_key"] == org
+
+    def keep_lobby(row):
+        return not lobby or str(row["holder_id"]) == lobby or lobby in {str(a) for a in row["users"]}
+
+    scoped = [row for row in rows if keep_org(row) and keep_lobby(row)]
+    for row in scoped:
+        counts["all"] += 1
+        for name in row["tags"]:
+            counts[name] += 1
+    shown = scoped if tab == "all" else [row for row in scoped if tab in row["tags"]]
+
+    # by lobby
+    lobby_cards = []
+    for account in sorted(accounts.values(), key=lambda a: (a.organization_id != platform_id, a.label.lower())):
+        held = by_account.get(account.pk, [])
+        parked = [r for r in rows if r["kind"] == "parked" and r["proxy"].owner_account_id == account.pk]
+        left = [r for r in rows if account.pk in r["users"] and r["holder_id"] and r["holder_id"] != account.pk]
+        if not (held or parked or left):
+            continue
+        if lobby and str(account.pk) != lobby:
+            continue
+        if org and not any(r["org_key"] == org for r in rows if r["holder_id"] == account.pk or account.pk in r["users"]):
+            continue
+        slots = []
+        for position in range(1, 4):
+            if position <= len(held):
+                proxy = held[position - 1]
+                slots.append({"position": position, "label": f"P{proxy.pk}", "address": show(proxy.address),
+                              "use": slot_of[proxy.pk]["use"], "multi": len(next(r for r in rows if r["proxy"].pk == proxy.pk)["users"]) > 1})
+            else:
+                if position == len(held) + 1:
+                    hint = f"só se o {position - 1}º falhar" if held else "na próxima entrada no jogo"
+                else:
+                    hint = "—"
+                slots.append({"position": position, "empty": True, "hint": hint})
+        lobby_cards.append({
+            "account": account, "org": "" if account.organization_id == platform_id else org_name(account.organization_id),
+            "node": account.node.name if account.node_id else "", "games": games.get(account.pk, 0),
+            "slots": slots, "parked": [r["label"] for r in parked],
+            "left": [{"label": r["label"], "now": account_label(r["holder_id"])} for r in left],
+        })
+
+    # proxies more than one lobby went through
+    alerts = []
+    for row in rows:
+        if row["lobbies"] < 2:
+            continue
+        people = sorted(row["users"], key=lambda a: row["spans"].get(a, (now, now))[0])
+        alerts.append({
+            "row": row,
+            "title": f"{row['label']} passou por {row['lobbies']} lobbies" + (f" de {row['orgs']} organizações" if row["orgs"] > 1 else ""),
+            "people": [{"label": account_label(a), "from": row["spans"].get(a, (None, None))[0],
+                        "to": row["spans"].get(a, (None, None))[1], "now": a == row["holder_id"]} for a in people],
+            "keeps": row["owner"],
+        })
+
+    total_stock = stock["free"] + stock["used"] + stock["parked"]
+    result = last_result()
+    return {
+        "rows": shown, "tabs": [(key, label, counts.get(key, 0)) for key, label in TABS], "tab": tab,
+        "org": org, "lobby": lobby, "full": full,
+        "org_choices": sorted(org_choices.items(), key=lambda item: item[1].lower()),
+        "lobby_choices": sorted(((str(a.pk), a.label) for a in accounts.values()
+                                 if a.pk in by_account or any(r["holder_id"] == a.pk for r in rows)), key=lambda i: i[1].lower()),
+        "lobby_cards": lobby_cards, "alerts": alerts[:6], "more_alerts": max(0, len(alerts) - 6),
+        "stock": {**stock, "lobbies": len(stock["lobbies"]), "total": total_stock,
+                  "pct": {k: round(100 * stock[k] / total_stock) if total_stock else 0 for k in ("free", "used", "parked")}},
+        "proxy_maintenance": {
+            "at": last_run(), "tested": result.get("tested", 0), "passed": result.get("passed", 0),
+            "replaced": len(result.get("nodes_replaced") or []) + len(result.get("accounts_replaced") or []),
+            "without": result.get("without_proxy") or [],
+        },
+    }

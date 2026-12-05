@@ -11,6 +11,7 @@ from .views import (
     ProxyTestAllView,
     ProxySyncView,
     ProxyBulkDeleteView,
+    ProxyReleaseView,
 )
 
 app_name = "proxy"
@@ -26,4 +27,5 @@ urlpatterns = [
     path("<int:pk>/delete/", ProxyDeleteView.as_view(), name="delete"),
     path("<int:pk>/toggle/", ProxyToggleView.as_view(), name="toggle"),
     path("<int:pk>/test/", ProxyTestView.as_view(), name="test"),
+    path("<int:pk>/release/", ProxyReleaseView.as_view(), name="release"),
 ]

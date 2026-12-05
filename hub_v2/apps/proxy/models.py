@@ -45,6 +45,16 @@ class ProxyProfile(TimestampModel):
         "accounts.Account", on_delete=models.SET_NULL, null=True, blank=True, related_name="lent_proxies",
     )
 
+    # N-298: whoever used it first keeps it. A proxy never goes to another lobby (or node), not even after it
+    # is freed or given back to the platform; only "Liberar" on /proxy/ makes it free again.
+    owner_account = models.ForeignKey(
+        "accounts.Account", on_delete=models.SET_NULL, null=True, blank=True, related_name="owned_proxies",
+    )
+    owner_node = models.ForeignKey(
+        "accounts.Node", on_delete=models.SET_NULL, null=True, blank=True, related_name="owned_proxies",
+    )
+    owned_since = models.DateTimeField(null=True, blank=True)   # set once used; null = never used (free)
+
     # Which node is using this proxy
     assigned_node = models.OneToOneField(
         "accounts.Node",
@@ -122,3 +132,43 @@ class AccountProxyReservation(TimestampModel):
 
     def __str__(self) -> str:
         return f"{self.account_id} -> {self.proxy_profile.address}:{self.proxy_profile.port}"
+
+
+class ProxyPeriod(models.Model):
+    """N-298: one stretch of a proxy's life: which address it had and who had it (lobby, node, nobody).
+
+    A new stretch starts whenever the provider changes the address or the proxy changes hands. Kept after the
+    proxy itself is deleted (proxy_label stays). Stretches imported from the IP history (N-297) have
+    source="import".
+    """
+    objects = OrgScopedManager()  # a customer only sees the stretches while the proxy was theirs (or lent to them)
+
+    RESERVED, NODE, PARKED, FREE, GONE = "reserved", "node", "parked", "free", "gone"
+    STATES = [(RESERVED, "Em uso pelo lobby"), (NODE, "De nó"), (PARKED, "Parado"), (FREE, "Livre"), (GONE, "Fora da lista")]
+
+    proxy = models.ForeignKey(ProxyProfile, on_delete=models.SET_NULL, null=True, blank=True, related_name="periods")
+    proxy_label = models.CharField(max_length=16)
+    organization = models.ForeignKey("orgs.Organization", on_delete=models.SET_NULL, null=True, blank=True,
+                                     related_name="proxy_periods")
+    address = models.CharField(max_length=255)
+    port = models.IntegerField(default=0)
+    state = models.CharField(max_length=10, choices=STATES)
+    account = models.ForeignKey("accounts.Account", on_delete=models.SET_NULL, null=True, blank=True, related_name="proxy_periods")
+    account_label = models.CharField(max_length=120, blank=True, default="")
+    node = models.ForeignKey("accounts.Node", on_delete=models.SET_NULL, null=True, blank=True, related_name="proxy_periods")
+    node_label = models.CharField(max_length=120, blank=True, default="")
+    lent = models.BooleanField(default=False)
+    source = models.CharField(max_length=10, default="hub")      # hub | import
+    released = models.BooleanField(default=False)               # "Liberar": no longer blocks the address
+    started_at = models.DateTimeField()
+    ended_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-started_at"]
+        indexes = [
+            models.Index(fields=["proxy", "ended_at"], name="proxy_period_open_idx"),
+            models.Index(fields=["address"], name="proxy_period_addr_idx"),
+        ]
+
+    def __str__(self):
+        return f"{self.proxy_label} {self.address} {self.state} {self.account_label or self.node_label}"
