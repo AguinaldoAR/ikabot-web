@@ -49,7 +49,6 @@
   .px-chip { height:28px; padding:0 12px; border-radius:9999px; font-size:12px; font-weight:600; border:1px solid var(--ik-line); background:#fffdf8; color:#5b4a36; display:inline-flex; align-items:center; gap:6px; }
   .px-chip.on { background:var(--ik-sea, #4f86b9); color:#fff; border-color:transparent; }
   .px-chip b { font-weight:700; opacity:.75; }
-  .px-sel { height:28px; border-radius:9999px; font-size:12px; border:1px solid var(--ik-line); background:#fffdf8; color:#5b4a36; padding:0 10px; }
   table.px-t { width:100%; border-collapse:separate; border-spacing:0; font-size:12px; }
   .px-t th { text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#8a7b66; font-weight:600; padding:6px 10px; border-bottom:1px solid var(--ik-line); white-space:nowrap; }
   .px-t td { padding:8px 10px; border-bottom:1px solid rgba(214,203,184,.5); color:#2b2117; vertical-align:middle; }
@@ -75,12 +74,43 @@
   @media (max-width: 760px) { .px-hide { display:none; } .px-hist { padding-left:12px !important; } .px-alert { grid-template-columns:40px minmax(0,1fr); } .px-alert > a { grid-column: 1 / -1; justify-self:start; } }
 </style>
 
-<div class="px-head">
+<div class="px-head ik-responsive-header">
   <div>
     <h1>Proxies</h1>
     <p>{% if proxy_maintenance.at %}Verificação automática: {{ proxy_maintenance.at|date:"d/m H:i" }} ({{ proxy_maintenance.passed }} de {{ proxy_maintenance.tested }} ok{% if proxy_maintenance.replaced %}, {{ proxy_maintenance.replaced }} troca{{ proxy_maintenance.replaced|pluralize }}{% endif %}){% if proxy_maintenance.without %} &middot; <span style="color: var(--ik-bad);">sem proxy livre para: {{ proxy_maintenance.without|join:", " }}</span>{% endif %}{% else %}a verificação automática ainda não rodou{% endif %}</p>
   </div>
-  <div class="px-acts">
+  <div class="px-acts ik-responsive-actions">
+    <div x-data="{ filterOpen: false }" class="relative">
+      <button @click="filterOpen = !filterOpen" class="btn btn-secondary btn-sm relative" type="button">
+        <i class="bi bi-funnel"></i> Filtros{% if org or lobby %}<span class="filter-badge"></span>{% endif %}
+      </button>
+      <div x-show="filterOpen" x-cloak @click.away="filterOpen = false" class="filter-panel right-0"
+           x-transition:enter="transition ease-out duration-150" x-transition:enter-start="opacity-0 scale-95" x-transition:enter-end="opacity-100 scale-100">
+        <form method="get" class="grid grid-cols-1 gap-3">
+          <input type="hidden" name="tab" value="{{ tab }}">{% if full %}<input type="hidden" name="full" value="1">{% endif %}
+          <div>
+            <label class="filter-panel-label" for="px-org">Organização</label>
+            <select id="px-org" name="org" class="filter-select" onchange="this.form.requestSubmit()">
+              <option value="">Todas</option>
+              <option value="platform" {% if org == 'platform' %}selected{% endif %}>Plataforma</option>
+              <option value="lent" {% if org == 'lent' %}selected{% endif %}>Emprestados</option>
+              {% for key, label in org_choices %}<option value="{{ key }}" {% if org == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div>
+            <label class="filter-panel-label" for="px-lobby">Lobby</label>
+            <select id="px-lobby" name="lobby" class="filter-select" onchange="this.form.requestSubmit()">
+              <option value="">Todos</option>
+              {% for key, label in lobby_choices %}<option value="{{ key }}" {% if lobby == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
+            </select>
+          </div>
+          <div class="flex justify-between items-center pt-3" style="border-top: 1px solid var(--ik-line);">
+            <a href="{% url 'proxy:list' %}" class="text-sm text-muted hover:text-ink">Limpar filtros</a>
+            <button type="button" @click="filterOpen = false" class="btn btn-primary btn-sm">Fechar</button>
+          </div>
+        </form>
+      </div>
+    </div>
     {% if can_see_full %}
     <a class="px-switch {% if full %}on{% endif %}" hx-boost="false" role="switch" aria-checked="{% if full %}true{% else %}false{% endif %}"
        href="{{ request.path }}?tab={{ tab }}&amp;org={{ org|urlencode }}&amp;lobby={{ lobby|urlencode }}{% if not full %}&amp;full=1{% endif %}"><span class="k"></span> IP completo</a>
@@ -147,19 +177,6 @@
     {% for key, label, count in tabs %}
     <a class="px-chip {% if tab == key %}on{% endif %}" href="?tab={{ key }}&amp;org={{ org|urlencode }}&amp;lobby={{ lobby|urlencode }}{% if full %}&amp;full=1{% endif %}">{{ label }} <b>{{ count }}</b></a>
     {% endfor %}
-    <form method="get" style="display:flex; gap:6px; flex-wrap:wrap;">
-      <input type="hidden" name="tab" value="{{ tab }}">{% if full %}<input type="hidden" name="full" value="1">{% endif %}
-      <select name="org" class="px-sel" onchange="this.form.requestSubmit()" aria-label="Organização">
-        <option value="">Todas as organizações</option>
-        <option value="platform" {% if org == 'platform' %}selected{% endif %}>Plataforma</option>
-        <option value="lent" {% if org == 'lent' %}selected{% endif %}>Emprestados</option>
-        {% for key, label in org_choices %}<option value="{{ key }}" {% if org == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
-      </select>
-      <select name="lobby" class="px-sel" onchange="this.form.requestSubmit()" aria-label="Lobby">
-        <option value="">Todos os lobbies</option>
-        {% for key, label in lobby_choices %}<option value="{{ key }}" {% if lobby == key %}selected{% endif %}>{{ label }}</option>{% endfor %}
-      </select>
-    </form>
   </div>
   <div style="overflow-x:auto;">
   <table class="px-t">
