@@ -901,19 +901,29 @@
     <div x-show="tab==='buildings'" x-transition>
       {% if card.cities %}
       {# finding a building: the ones that match get a ring, the rest fade, the cities without it step aside #}
-      <div class="gm-tab" x-data="{ q: '', names: [], root: null,
-             n(s) { return (s || '').normalize('NFD').replace(/[̀-ͯ]/g, '').toLowerCase().trim(); },
-             hit(name) { return !!this.n(this.q) && this.n(name).includes(this.n(this.q)); },
-             has(el) { return [...el.querySelectorAll('[data-b]')].some((b) => this.hit(b.dataset.b)); },
-             found() { const n = [...this.root.querySelectorAll('.gm-bcity')].filter((s) => s.dataset.cityOut !== '1' && this.has(s)).length;
-                       return n ? 'em ' + n + (n === 1 ? ' cidade' : ' cidades') : ''; } }"
-           x-init="root = $el; names = [...new Set([...$el.querySelectorAll('[data-b]')].map((b) => b.dataset.b))].sort((a, b) => a.localeCompare(b))">
+      {# N-300: our own list (icon, cities, levels) and related words: "madeira" also finds Floresta and Carpintaria #}
+      <div class="gm-tab" x-data="gmBuildFind()" x-init="root = $el">
         <div class="gm-find">
           <span class="gm-found" x-show="n(q) && found()" x-text="found()"></span>
-          <label class="gm-search"><i class="bi bi-search"></i>
-            <input type="search" x-model="q" list="gm-bl-{{ card.game_account_id }}" placeholder="Buscar prédio" aria-label="Buscar prédio nesta conta" @keydown.escape="q = ''">
-          </label>
-          <datalist id="gm-bl-{{ card.game_account_id }}"><template x-for="b in names" :key="b"><option :value="b"></option></template></datalist>
+          <div class="gm-fwrap" @click.outside="open = false">
+            <label class="gm-search"><i class="bi bi-search"></i>
+              <input type="search" x-model="q" placeholder="Buscar prédio" aria-label="Buscar prédio nesta conta" autocomplete="off"
+                     role="combobox" :aria-expanded="open" @focus="show()" @input="pick = ''; active = 0; open = true"
+                     @keydown.arrow-down.prevent="move(1)" @keydown.arrow-up.prevent="move(-1)"
+                     @keydown.enter.prevent="choose(list()[active])" @keydown.escape="q ? (q = '', pick = '') : (open = false)">
+            </label>
+            <div class="gm-flist" x-show="open && list().length" x-cloak role="listbox">
+              <template x-for="(it, i) in list()" :key="it.name">
+                <button type="button" class="gm-fit" :class="i === active && 'on'" role="option"
+                        @mouseenter="active = i" @mousedown.prevent="choose(it)">
+                  <span class="gm-fic"><template x-if="it.icon"><img :src="it.icon" alt=""></template></span>
+                  <span class="gm-ftx"><b x-text="it.name"></b>
+                    <small x-text="it.cities + (it.cities === 1 ? ' cidade' : ' cidades') + ' · nv ' + (it.min === it.max ? it.min : it.min + '–' + it.max)"></small></span>
+                  <span class="gm-fwhy" x-show="why(it)" x-text="why(it)"></span>
+                </button>
+              </template>
+            </div>
+          </div>
         </div>
         {# nothing found: say so, or the tab looks like a closed card #}
         <div class="gm-empty" x-show="n(q) && !found()" x-cloak>
@@ -947,8 +957,8 @@
           <div class="gm-bgrid">
             {% for bld in city.buildings %}
             {% if bld.building and bld.building != "empty" %}
-            <div class="gm-b{% if bld.is_upgrading %} up{% endif %}" data-b="{{ bld.building|building_name }}"
-                 :class="n(q) && (hit($el.dataset.b) ? 'hit' : 'dim')"
+            <div class="gm-b{% if bld.is_upgrading %} up{% endif %}" data-b="{{ bld.building|building_name }}" data-bid="{{ bld.building }}" data-lv="{{ bld.level }}"
+                 :class="n(q) && (hitTile($el) ? 'hit' : 'dim')"
                  title="{{ bld.building|building_name }} · nível {{ bld.level }}{% if bld.is_upgrading %} (em construção{% if bld.construction_remaining_human %} · {{ bld.construction_remaining_human }}{% endif %}){% endif %}">
               {% with bld.building|building_icon as icon_path %}
               {% if icon_path %}<img src="{% static icon_path %}" alt="{{ bld.building|building_name }}">{% else %}<i class="bi {{ bld.building|building_bi_icon }}"></i>{% endif %}
@@ -1014,6 +1024,79 @@
 {{ account_detail_data|json_script:"game-dashboard-account-detail-data" }}
 <script src="https://cdn.jsdelivr.net/npm/chart.js@4.4.3/dist/chart.umd.min.js"></script>
 <script>
+  // N-300: what each building is about, so a word finds it even when it is not in the name
+  window.GM_BUILD_TERMS = {
+    forester: 'madeira lenha serraria producao', carpentering: 'madeira lenha redutor reducao custo',
+    winegrower: 'vinho uva vinicultor producao', vineyard: 'vinho prensa redutor reducao consumo', winpiegrower: 'vinho prensa redutor reducao consumo',
+    tavern: 'vinho satisfacao felicidade cultura', museum: 'satisfacao felicidade cultura bens culturais',
+    stonemason: 'marmore pedra producao', architect: 'marmore pedra redutor reducao custo',
+    glassblowing: 'cristal vidro producao', optician: 'cristal vidro redutor reducao custo',
+    alchemist: 'enxofre producao', fireworker: 'enxofre redutor reducao custo', firpieworker: 'enxofre redutor reducao custo',
+    warehouse: 'armazenamento estoque recursos protegido', dump: 'armazenamento estoque recursos',
+    barracks: 'militar tropas exercito unidades', shipyard: 'militar navios frota naval', wall: 'militar defesa',
+    hideout: 'espiao espionagem militar', safehouse: 'espiao espionagem militar', pirateFortress: 'pirataria piratas militar',
+    port: 'comercio transporte navios mercantes carga', dockyard: 'comercio navios cargueiros frota mercante',
+    branchOffice: 'comercio mercado venda compra', blackMarket: 'comercio venda', marineChartArchive: 'navios frota velocidade',
+    academy: 'pesquisa ciencia cientistas', workshop: 'pesquisa melhoria tropas navios',
+    townHall: 'governo populacao cidadaos', palace: 'governo capital corrupcao', governorsResidence: 'governo colonia corrupcao',
+    embassy: 'alianca diplomacia', temple: 'deus milagre sacerdotes fe', shrineOfOlympus: 'deus deuses milagre',
+    chronos_forge: 'tempo', chronosForge: 'tempo',
+  };
+  function gmBuildFind() {
+    return {
+      q: '', pick: '', open: false, active: 0, root: null, items: null,
+      n(s) { return (s || '').normalize('NFD').replace(/[\u0300-\u036f]/g, '').toLowerCase().trim(); },
+      terms(id) { return (window.GM_BUILD_TERMS || {})[id] || ''; },
+      build() {
+        const map = {};
+        this.root.querySelectorAll('.gm-bcity').forEach((sec) => sec.querySelectorAll('[data-bid]').forEach((t) => {
+          const name = t.dataset.b, lv = Number(t.dataset.lv || 0);
+          const it = map[name] || (map[name] = { name, icon: (t.querySelector('img') || {}).src || '', words: '', cityset: new Set(), min: lv, max: lv });
+          it.words += ' ' + this.terms(t.dataset.bid);
+          it.cityset.add(sec.dataset.cityName);
+          it.min = Math.min(it.min, lv); it.max = Math.max(it.max, lv);
+        }));
+        this.items = Object.values(map).map((it) => ({ ...it, cities: it.cityset.size, nname: this.n(it.name), nwords: this.n(it.words) }))
+          .sort((a, b) => a.name.localeCompare(b.name, 'pt-BR'));
+      },
+      // every word typed has to be in the name or in what the building is about
+      match(name, words) {
+        const typed = this.n(this.q).split(/\s+/).filter(Boolean);
+        return typed.length > 0 && typed.every((w) => name.includes(w) || words.includes(w));
+      },
+      list() {
+        if (!this.items) this.build();
+        const typed = this.n(this.q);
+        if (!typed || this.pick) return this.pick ? [] : this.items;
+        const rank = (it) => (it.nname.startsWith(typed) ? 0 : it.nname.includes(typed) ? 1 : 2);
+        return this.items.filter((it) => this.match(it.nname, it.nwords)).sort((a, b) => rank(a) - rank(b));
+      },
+      why(it) {
+        const typed = this.n(this.q);
+        return typed && !it.nname.includes(typed) ? this.q.trim().toLowerCase() : '';
+      },
+      hitTile(el) {
+        if (this.pick) return el.dataset.b === this.pick;
+        return this.match(this.n(el.dataset.b), this.n(this.terms(el.dataset.bid)));
+      },
+      has(sec) { return [...sec.querySelectorAll('[data-bid]')].some((b) => this.hitTile(b)); },
+      found() {
+        const k = [...this.root.querySelectorAll('.gm-bcity')].filter((s) => s.dataset.cityOut !== '1' && this.has(s)).length;
+        return k ? 'em ' + k + (k === 1 ? ' cidade' : ' cidades') : '';
+      },
+      show() { this.open = true; this.active = 0; },
+      move(step) {
+        const size = this.list().length;
+        if (!this.open) { this.open = true; return; }
+        if (size) this.active = (this.active + step + size) % size;
+      },
+      choose(it) {
+        if (!it) return;
+        this.q = it.name; this.pick = it.name; this.open = false;
+      },
+    };
+  }
+
   // Edicao inline do nome da cidade (fetch direto — HTMX nao processa
   // elementos criados dentro de <template x-if>).
   function cityRename(gaId, cityId, initial) {

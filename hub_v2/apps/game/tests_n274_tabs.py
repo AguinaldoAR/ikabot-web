@@ -56,7 +56,11 @@ class GameCardTabsTests(TestCase):
         response, _card = self._card()
         html = response.content.decode()
         self.assertIn('placeholder="Buscar prédio"', html)
-        self.assertIn('data-b="Santuário dos Deuses"', html)              # every tile carries its name for the search
+        self.assertIn('data-b="Santuário dos Deuses" data-bid="shrineOfOlympus" data-lv="4"', html)  # name, id and level for the search
+        self.assertNotIn("<datalist", html)                               # N-300: our own list, not the browser's
+        self.assertIn('x-data="gmBuildFind()"', html)
+        self.assertIn("forester: 'madeira", html)                          # "madeira" also finds Floresta and Carpintaria
+        self.assertIn("carpentering: 'madeira", html)
         self.assertIn("Nenhum prédio com", html)                          # what shows when nothing matches
         self.assertIn('title="Reorganizar edifícios desta cidade (arrastar e soltar)"', html)
 

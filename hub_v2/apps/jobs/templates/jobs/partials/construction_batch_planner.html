@@ -1,4 +1,6 @@
 {% load static %}
+{# N-299: the building's own level is typed (no arrows); the target shows as a hint and steps aside when typing #}
+<style>.cp-lvl:focus { outline: none; box-shadow: 0 0 0 2px rgba(201,156,78,0.35); } .cp-lvl:focus::placeholder { color: transparent; }</style>
 {{ cities|json_script:"construction-cities-data" }}
 {{ construction_buildings|json_script:"construction-buildings-data" }}
 <div class="mb-4 overflow-hidden rounded-[22px] border shadow-[0_10px_30px_rgba(87,66,24,0.08)]"
@@ -202,7 +204,7 @@
        },
        setLevel(card, value) {
          const key = String(card.card_key);
-         const level = Number(value || 0);
+         const level = Math.min(Number(value || 0), 86);
          const next = { ...this.levels };
          if (level >= 1) next[key] = level; else delete next[key];
          this.levels = next;
@@ -637,15 +639,15 @@
                 <div class="flex items-center gap-1.5 px-3 pb-2" style="margin-top:-4px;" x-show="selectedCardKeys.includes(String(card.card_key))" x-cloak>
                   <span class="text-[10px] font-semibold uppercase tracking-[0.08em]"
                         :style="ownLevel(card) ? 'color: #7a4f12;' : 'color: #8a7b66;'">nível</span>
-                  <input type="number" min="1" max="86" inputmode="numeric"
-                         class="w-14 border px-1.5 py-0.5 text-xs text-center"
+                  <input type="text" inputmode="numeric" maxlength="2" autocomplete="off"
+                         class="cp-lvl w-14 border px-1.5 py-0.5 text-xs text-center"
                          :style="'border-radius:6px;' + (ownLevel(card)
                            ? 'border-color: rgba(185,120,40,0.6); background: rgba(201,156,78,0.16); color: #7a4f12; font-weight: 700;'
                            : 'border-color: rgba(219,201,167,0.9); background: rgba(255,255,255,0.9);')"
-                         :placeholder="targetLevel || '—'"
+                         :placeholder="targetLevel || ''"
                          :value="levels[String(card.card_key)] || ''"
                          :aria-label="`Nível de ${card.name} em ${card.city_name}`"
-                         @input="setLevel(card, $event.target.value)">
+                         @input="$event.target.value = $event.target.value.replace(/\D/g, '').slice(0, 2); setLevel(card, $event.target.value)">
                   <span class="text-[10px] text-muted" x-text="ownLevel(card) ? 'próprio' : 'alvo'"></span>
                   <button type="button" class="ml-auto text-[10px] text-muted hover:text-ink" title="Voltar ao nível alvo"
                           x-show="ownLevel(card)" @click="setLevel(card, '')"><i class="bi bi-x-lg"></i></button>
