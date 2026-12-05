@@ -41,7 +41,11 @@ class IPSharingView(LoginRequiredMixin, View):
         from . import sharing
         panel = request.GET.get("panel") and request.headers.get("HX-Request") == "true"
         template = "diplomacy/partials/ip_sharing_panel.html" if panel else "diplomacy/ip_sharing.html"
-        return render(request, template, sharing.panel_context(request.user, request.organization))
+        context = sharing.panel_context(request.user, request.organization)
+        if not panel:
+            from .exit_ips import open_alerts
+            context["ip_history_alerts"] = open_alerts()      # N-297: the red count on the Histórico button
+        return render(request, template, context)
 
     def post(self, request):
         from django.contrib import messages
@@ -89,6 +93,39 @@ class IPSharingView(LoginRequiredMixin, View):
         if message:
             messages.add_message(request, messages.WARNING if kind == "warning" else messages.INFO, message)
         return redirect("diplomacy:ip-sharing")
+
+
+class IPHistoryView(LoginRequiredMixin, View):
+    """N-297: by which address each account left for the game, and the crossings between owners."""
+
+    def get(self, request):
+        from django.shortcuts import render
+        from . import exit_ips
+
+        full = request.GET.get("full") == "1" and request.user.is_superuser      # the whole address: admin only
+        context = exit_ips.history_context(period=request.GET.get("period", "30"), server=request.GET.get("server", ""),
+                                           lobby=request.GET.get("lobby", ""), full=full)
+        context["can_see_full"] = request.user.is_superuser
+        return render(request, "diplomacy/ip_history.html", context)
+
+
+class IPCrossingAckView(LoginRequiredMixin, View):
+    """N-297: "Ciente" on a crossing — it stays in the history, no longer as an open warning."""
+
+    def post(self, request, pk):
+        from django.contrib import messages
+        from django.shortcuts import redirect
+        from django.utils import timezone
+        from apps.access_control.policy import allowed
+        from .models import ExitIPCrossing
+
+        if not allowed(request.user, "organization.diplomacy.manage", request.organization):
+            messages.warning(request, "Sem permissão para marcar o aviso.")
+        else:
+            crossing = get_object_or_404(ExitIPCrossing, pk=pk)
+            crossing.acknowledged_at, crossing.acknowledged_by = timezone.now(), request.user
+            crossing.save(update_fields=["acknowledged_at", "acknowledged_by", "updated_at"])
+        return redirect(request.POST.get("next") or "diplomacy:ip-history")
 
 
 class DiplomacyActionView(LoginRequiredMixin, View):

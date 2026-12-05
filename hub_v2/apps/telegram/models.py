@@ -61,6 +61,7 @@ class TelegramBotConfig(TimestampModel):
     notify_cinema_available = models.BooleanField(default=False)
     notify_combat_report = models.BooleanField(default=False)
     notify_proxy_change = models.BooleanField(default=True)
+    notify_ip_crossing = models.BooleanField(default=True)        # N-297
     notify_barbarian_farm = models.BooleanField(default=True)
 
     class Meta:
@@ -129,6 +130,7 @@ class TelegramAccountConfig(TimestampModel):
     notify_cinema_available = models.BooleanField(default=False)
     notify_combat_report = models.BooleanField(default=False)
     notify_proxy_change = models.BooleanField(default=False)
+    notify_ip_crossing = models.BooleanField(default=False)       # N-297
     notify_barbarian_farm = models.BooleanField(default=True)
 
     @property
@@ -274,6 +276,12 @@ class NotificationTemplate(TimestampModel):
             "title_template": "Proxies: verificação automática",
             "body_template": "{changes}\n{provider}\n{tests}\n{reason_line}",
         },
+        # N-297: two players (different lobby accounts) of the same world left through the same address
+        "ip_crossing": {
+            "icon": "🛑",
+            "title_template": "Mesmo IP em contas de donos diferentes",
+            "body_template": "{pair}\n{when}\nIP {address}",
+        },
         "build_complete": {
             "icon": "🏗️",
             "title_template": "Construção concluída",
@@ -326,7 +334,7 @@ class NotificationTemplate(TimestampModel):
         ("{account_name}", "Conta do lobby"),
     ]
     # notices about the system, not about one game account: the common variables stay out
-    SYSTEM_EVENTS = {"proxy_change"}
+    SYSTEM_EVENTS = {"proxy_change", "ip_crossing"}
     EVENT_VARS = {
         "attack_alert": [
             ("{mission}", "Missão do inimigo (ex.: Roubar)"),
@@ -365,6 +373,11 @@ class NotificationTemplate(TimestampModel):
             ("{round}", "Número do round"),
             ("{total_rounds}", "Total de rounds"),
             ("{date}", "Data do round no jogo"),
+        ],
+        "ip_crossing": [
+            ("{pair}", "As duas contas, com o servidor"),
+            ("{when}", "Quando: ao mesmo tempo ou em horários diferentes, com as datas"),
+            ("{address}", "O IP, mascarado"),
         ],
         "proxy_change": [
             ("{changes}", "O que mudou, uma linha por conta ou nó"),

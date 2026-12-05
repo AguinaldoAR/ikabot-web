@@ -328,6 +328,7 @@ def advance(session_id) -> dict:
                 session.expires_at = now + _lease()
                 session.open_request_id = ""
                 session.save()
+                _keep_exit(session)
                 logger.info("Manual control active: session=%s game_account=%s", session.pk, session.game_account_id)
                 return describe(session)
             elif answer.get("retry"):
@@ -380,6 +381,16 @@ def describe(session: ManualControlSession) -> dict:
 def proxy_fingerprint(host: str, port) -> str:
     """Same as the agent computes: names a proxy without its address travelling anywhere."""
     return hashlib.sha256(f"{str(host).strip().lower()}:{port}".encode()).hexdigest()
+
+
+def _keep_exit(session: ManualControlSession, uses: int = 1) -> None:
+    """N-297: the address the session left through joins the account's history (and its crossings)."""
+    try:
+        from apps.diplomacy.exit_ips import from_manual
+
+        from_manual(session, uses=uses)
+    except Exception:  # noqa: BLE001 - the session goes on either way
+        logger.warning("Could not keep the exit address of manual session %s", session.pk, exc_info=True)
 
 
 def _record_proxy(session: ManualControlSession, facts) -> None:
@@ -598,6 +609,8 @@ def end(session: ManualControlSession, reason: str, *, error: str = "") -> bool:
         status=ManualControlSession.ENDED, open_key=None, ended_at=now,
         start_key_hash="", cookie_hash="", open_request_id="", updated_at=now,
     )
+    current.ended_at = now
+    _keep_exit(current, uses=0)
     logger.info(
         "Manual control ended: session=%s game_account=%s reason=%s jobs_resumed=%s",
         current.pk, current.game_account_id, current.end_reason, released,

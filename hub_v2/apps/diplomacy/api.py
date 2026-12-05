@@ -62,10 +62,64 @@ class IPSharingSaveView(APIView):
             current = IPSharingSnapshot.objects.filter(game_account=ga).first()
             if current and str(current.source_node_id) == str(request.agent_node_id) and current.checked_at > observed_at:
                 return Response({"saved":False, "reason":"older_observation"})
-            IPSharingSnapshot.objects.update_or_create(game_account=ga, defaults={
+            snapshot, _ = IPSharingSnapshot.objects.update_or_create(game_account=ga, defaults={
                 **data, "checked_at": observed_at, "source_node_id": request.agent_node_id,
             })
+        try:
+            from .exit_ips import from_sharing
+            from_sharing(snapshot)                         # N-297: the reading also tells where the account left from
+        except Exception:  # noqa: BLE001 - the agreements are saved either way
+            logger.warning("Could not keep the exit address of IP sharing reading %s", snapshot.pk, exc_info=True)
         return Response({"saved": True})
+
+
+class _ExitSerializer(serializers.Serializer):
+    game_account_id = serializers.UUIDField()
+    exit_ip = serializers.IPAddressField()
+    proxy_fingerprint = serializers.RegexField(r"^[a-f0-9]{64}$", required=False, allow_blank=True, default="")
+    first_seen = serializers.DateTimeField()
+    last_seen = serializers.DateTimeField()
+    uses = serializers.IntegerField(min_value=0, max_value=100000, default=1)
+
+
+class _ExitBatchSerializer(serializers.Serializer):
+    records = _ExitSerializer(many=True, max_length=500)
+
+
+class ExitIPSaveView(APIView):
+    """N-297: POST /api/agent/exit-ips/ — the addresses the agent's game sessions left through."""
+    authentication_classes = [AgentTokenAuthentication]
+    permission_classes = [IsAgent]
+
+    def post(self, request):
+        from datetime import timedelta
+        from django.utils import timezone
+        from apps.accounts.models import Node
+        from . import exit_ips
+        from .models import ExitIPRecord
+
+        serializer = _ExitBatchSerializer(data=request.data)
+        serializer.is_valid(raise_exception=True)
+        now = timezone.now()
+        node = Node._base_manager.filter(pk=request.agent_node_id).first()
+        labels: dict[str, str] = {}
+        saved = 0
+        for item in serializer.validated_data["records"]:
+            # the token is organization-wide: only the accounts of the agent's own node
+            ga = GameAccount._base_manager.filter(pk=item["game_account_id"], account__node_id=request.agent_node_id).first()
+            if ga is None:
+                continue
+            last_seen = min(item["last_seen"], now)
+            first_seen = min(item["first_seen"], last_seen)
+            if first_seen < now - timedelta(days=7):
+                continue                                   # a stale batch that waited too long on the agent
+            fingerprint = item.get("proxy_fingerprint") or ""
+            if fingerprint not in labels:
+                labels[fingerprint] = exit_ips.proxy_label(fingerprint)
+            if exit_ips.record(ga, item["exit_ip"], origin=ExitIPRecord.AUTOMATION, first_seen=first_seen,
+                               last_seen=last_seen, uses=item["uses"], label=labels[fingerprint], node=node):
+                saved += 1
+        return Response({"saved": saved})
 
 
 class _ActionSerializer(serializers.Serializer):

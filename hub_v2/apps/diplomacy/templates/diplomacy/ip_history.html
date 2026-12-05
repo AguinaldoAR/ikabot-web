@@ -1,0 +1,231 @@
+{% extends base_template|default:"base.html" %}
+{% block title %}Histórico de IP{% endblock %}
+{% block content %}
+{# N-297: by which address each account left for the game, and when two owners shared one #}
+<style>
+  .ih-sum { display:grid; grid-template-columns: repeat(auto-fit, minmax(160px, 1fr)); gap:12px; margin: 18px 0; }
+  .ih-stat { display:flex; gap:12px; align-items:center; padding:14px 16px; border-radius:14px; border:1px solid var(--ik-line); border-left:4px solid var(--ih-c, var(--ik-sea)); background:rgba(255,253,248,.95); }
+  .ih-stat > i { font-size:22px; color: var(--ih-c, var(--ik-sea)); }
+  .ih-l { font-size:11px; text-transform:uppercase; letter-spacing:.05em; color:var(--ik-muted, #8a7b66); font-weight:600; }
+  .ih-v { font-family: Rajdhani, sans-serif; font-size:26px; font-weight:700; line-height:1; color:#2b2117; }
+  .ih-s { font-size:11px; color:var(--ik-muted, #8a7b66); margin-top:2px; }
+  .ih-alert { display:grid; grid-template-columns: 40px 1fr auto; gap:14px; align-items:center; padding:14px 16px; border-radius:14px; border:1px solid #f3c4bb; border-left:4px solid #b91c1c; background:#fff5f3; margin-bottom:10px; }
+  .ih-alert.soft { border-color: var(--ik-line); border-left-color:#9ca3af; background:rgba(255,253,248,.95); }
+  .ih-alert .ic { width:40px; height:40px; border-radius:12px; display:grid; place-items:center; background:#fee2e2; color:#b91c1c; font-size:18px; }
+  .ih-alert.soft .ic { background:rgba(156,163,175,.18); color:#4b5563; }
+  .ih-alert .t { font-weight:700; color:#2b2117; font-size:14px; }
+  .ih-alert .m { font-size:12px; color:#6b5c48; margin-top:3px; display:flex; flex-wrap:wrap; gap:6px 12px; align-items:center; }
+  .ih-pill { display:inline-flex; align-items:center; gap:5px; height:20px; padding:0 8px; border-radius:9999px; font-size:11px; font-weight:600; background:rgba(79,134,185,.12); color:#2f5f8a; white-space:nowrap; }
+  .ih-pill.lobby { background:rgba(139,94,52,.12); color:#6b4423; }
+  .ih-pill.ok { background:rgba(22,163,74,.12); color:#15803d; }
+  .ih-pill.mute { background:rgba(156,163,175,.18); color:#4b5563; }
+  .ih-ip { font-family: ui-monospace, SFMono-Regular, Menlo, monospace; font-size:12px; }
+  .ih-bar { display:flex; flex-wrap:wrap; gap:10px; align-items:center; justify-content:space-between; margin: 22px 0 10px; }
+  .ih-chips { display:flex; gap:6px; flex-wrap:wrap; align-items:center; }
+  .ih-chip { height:28px; padding:0 12px; border-radius:9999px; font-size:12px; font-weight:600; border:1px solid var(--ik-line); background:#fffdf8; color:#5b4a36; display:inline-flex; align-items:center; gap:6px; }
+  .ih-chip.on { background:var(--ik-sea, #4f86b9); color:#fff; border-color:transparent; }
+  select.ih-chip { padding-right:8px; }
+  .ih-switch { display:inline-flex; align-items:center; gap:8px; font-size:12px; color:#5b4a36; }
+  .ih-switch .k { width:34px; height:20px; border-radius:9999px; background:#d6cbb8; position:relative; }
+  .ih-switch .k::after { content:""; position:absolute; top:2px; left:2px; width:16px; height:16px; border-radius:50%; background:#fff; transition:.15s; }
+  .ih-switch.on .k { background:var(--ik-sea, #4f86b9); }
+  .ih-switch.on .k::after { left:16px; }
+  .ih-card { border-radius:16px; border:1px solid var(--ik-line); background:rgba(255,253,248,.95); padding:14px 16px 10px; margin-bottom:14px; }
+  .ih-card h3 { display:flex; align-items:center; gap:8px; font-size:14px; font-weight:700; color:#2b2117; margin-bottom:10px; }
+  .ih-card h3 small { font-weight:500; color:#8a7b66; font-size:12px; }
+  .ih-tl { display:grid; grid-template-columns: 170px 1fr 120px; gap:6px 14px; align-items:center; }
+  .ih-axis { position:relative; height:18px; font-size:10px; color:#8a7b66; }
+  .ih-axis span { position:absolute; transform:translateX(-50%); white-space:nowrap; }
+  .ih-axis span:first-child { transform:none; }
+  .ih-axis span:last-child { transform:translateX(-100%); }
+  .ih-name { font-size:13px; font-weight:600; color:#2b2117; display:flex; flex-direction:column; min-width:0; }
+  .ih-name small { font-weight:500; font-size:11px; color:#8a7b66; }
+  .ih-lobby { grid-column:1/-1; display:flex; gap:8px; align-items:center; font-size:11px; color:#8a7b66; }
+  .ih-track { position:relative; height:26px; border-radius:8px; background:repeating-linear-gradient(90deg, rgba(0,0,0,.035) 0 1px, transparent 1px 12.5%); background-color: rgba(214,203,184,.25); }
+  .ih-seg { position:absolute; top:3px; bottom:3px; border-radius:6px; display:flex; align-items:center; padding:0 6px; font-size:10px; font-weight:700; color:#fff; overflow:hidden; white-space:nowrap; }
+  .ih-seg.cross { outline:2px solid #b91c1c; outline-offset:1px; box-shadow:0 0 0 4px rgba(185,28,28,.15); z-index:2; }
+  .ih-seg.manual { background-image: repeating-linear-gradient(135deg, rgba(255,255,255,.28) 0 4px, transparent 4px 8px); z-index:1; }
+  .ih-now { font-size:11px; text-align:right; color:#5b4a36; }
+  .ih-now b { display:block; font-size:12px; }
+  .ih-now .ih-ip { color:#8a7b66; font-size:11px; }
+  .ih-sep { grid-column: 1 / -1; height:1px; background:var(--ik-line); margin:4px 0; }
+  .ih-legend { display:flex; flex-wrap:wrap; gap:6px 14px; font-size:11px; color:#5b4a36; margin-top:10px; }
+  .ih-legend i.sw { display:inline-block; width:12px; height:12px; border-radius:3px; vertical-align:-2px; margin-right:4px; }
+  .ih-table { width:100%; border-collapse:separate; border-spacing:0; font-size:12px; }
+  .ih-table th { text-align:left; font-size:11px; text-transform:uppercase; letter-spacing:.04em; color:#8a7b66; font-weight:600; padding:6px 10px; border-bottom:1px solid var(--ik-line); }
+  .ih-table td { padding:8px 10px; border-bottom:1px solid rgba(214,203,184,.5); color:#2b2117; vertical-align:middle; }
+  .ih-table tr.cross td { background:#fff5f3; }
+  .ih-dot { display:inline-block; width:10px; height:10px; border-radius:3px; margin-right:6px; vertical-align:-1px; }
+  .ih-ev { display:grid; grid-template-columns: 30px 1fr auto; gap:10px; align-items:center; padding:8px 0; border-bottom:1px dashed var(--ik-line); font-size:12px; }
+  .ih-ev:last-child { border-bottom:0; }
+  .ih-ev .ic { width:30px; height:30px; border-radius:10px; display:grid; place-items:center; background:rgba(79,134,185,.12); color:#2f5f8a; }
+  .ih-ev .ic.bad { background:#fee2e2; color:#b91c1c; }
+  .ih-ev .ic.node { background:rgba(139,94,52,.12); color:#8b5e34; }
+  .ih-ev .when { color:#8a7b66; font-size:11px; white-space:nowrap; }
+  .ih-ev small { color:#8a7b66; font-size:11px; }
+  .ih-cols { display:grid; grid-template-columns: minmax(0, 2fr) minmax(280px, 1fr); gap:14px; }
+  .ih-empty { padding:28px; text-align:center; color:#8a7b66; font-size:13px; }
+  @media (max-width: 980px) { .ih-cols { grid-template-columns: 1fr; } }
+  @media (max-width: 720px) {
+    .ih-tl { grid-template-columns: 110px 1fr; }
+    .ih-now, .ih-hide-sm { display:none; }
+    .ih-alert { grid-template-columns: 40px 1fr; }
+    .ih-alert .act { grid-column: 1 / -1; }
+  }
+</style>
+
+<section class="ip-share">
+  <div class="ip-share-heading ik-responsive-header mb-2 flex items-center justify-between">
+    <div>
+      <h1 class="text-2xl font-bold text-ink">Partilha de IP</h1>
+      <p class="text-sm text-muted mt-1">Por onde cada conta saiu para o jogo</p>
+    </div>
+  </div>
+
+  <div class="ip-share-toolbar">
+    <div class="ip-share-tabs" role="tablist">
+      <a href="{% url 'diplomacy:ip-sharing' %}" class="btn btn-sm btn-secondary">Acordos</a>
+      <span class="btn btn-sm btn-primary" aria-current="page"><i class="bi bi-clock-history"></i> Histórico{% if alert_count %} <span class="ip-share-count" style="background:#b91c1c;color:#fff;">{{ alert_count }}</span>{% endif %}</span>
+    </div>
+  </div>
+
+  <div class="ih-sum">
+    <div class="ih-stat" style="--ih-c:{% if alert_count %}#b91c1c{% else %}#15803d{% endif %};"><i class="bi {% if alert_count %}bi-exclamation-octagon-fill{% else %}bi-shield-check{% endif %}"></i>
+      <div><p class="ih-l">Cruzamentos</p><p class="ih-v" {% if alert_count %}style="color:#b91c1c;"{% endif %}>{{ alert_count }}</p><p class="ih-s">{% if alert_count %}donos diferentes no mesmo IP{% else %}nenhum no período{% endif %}</p></div></div>
+    <div class="ih-stat"><i class="bi bi-router"></i>
+      <div><p class="ih-l">IPs em uso agora</p><p class="ih-v">{{ ips_now }}</p><p class="ih-s">{{ accounts_now }} conta{{ accounts_now|pluralize }} nas últimas 24 h</p></div></div>
+    <div class="ih-stat" style="--ih-c:#8b5e34;"><i class="bi bi-arrow-left-right"></i>
+      <div><p class="ih-l">Trocas</p><p class="ih-v">{{ changes_count }}</p><p class="ih-s">de IP ou de nó no período</p></div></div>
+    <div class="ih-stat" style="--ih-c:#15803d;"><i class="bi bi-broadcast"></i>
+      <div><p class="ih-l">Última medição</p><p class="ih-v" style="font-size:20px;">{% if latest %}{{ latest.last_seen|date:"d/m H:i" }}{% else %}—{% endif %}</p><p class="ih-s">{% if latest %}{{ latest.game_account.name }} · {{ latest.get_origin_display|lower }}{% else %}nenhuma ainda{% endif %}</p></div></div>
+  </div>
+
+  {% for row in crossings %}{% if row.risk and not row.obj.acknowledged_at %}
+  <div class="ih-alert">
+    <span class="ic"><i class="bi bi-people-fill"></i></span>
+    <div>
+      <p class="t ik-pv">{{ row.obj.game_account_a.name }} e {{ row.obj.game_account_b.name }} saíram pelo mesmo IP</p>
+      <p class="m">
+        <span class="ih-pill lobby ik-pv">{{ row.obj.game_account_a.account.label|default:"lobby" }}</span><span class="ih-pill lobby ik-pv">{{ row.obj.game_account_b.account.label|default:"lobby" }}</span>
+        <span class="ih-ip">{{ row.ip }}</span>{% if row.label %}<span class="ih-pill">{{ row.label }}</span>{% endif %}
+        <span><i class="bi bi-calendar3"></i>
+          {% if row.obj.simultaneous %}ao mesmo tempo · {{ row.obj.together_from|date:"d/m H:i" }} → {{ row.obj.together_to|date:"d/m H:i" }}
+          {% else %}em horários diferentes · {{ row.obj.first_at|date:"d/m H:i" }} → {{ row.obj.last_at|date:"d/m H:i" }}{% endif %}</span>
+        {% for origin in row.origins %}<span class="ih-pill mute">{{ origin|lower }}</span>{% endfor %}
+        <span class="ih-pill mute">{{ row.obj.game_account_a.server_id }}</span>
+      </p>
+    </div>
+    <div class="act flex gap-2">
+      <form method="post" action="{% url 'diplomacy:ip-crossing-ack' row.obj.pk %}">{% csrf_token %}
+        <input type="hidden" name="next" value="{{ request.get_full_path }}">
+        <button class="btn btn-secondary btn-sm"><i class="bi bi-check2"></i> Ciente</button>
+      </form>
+    </div>
+  </div>
+  {% endif %}{% endfor %}
+
+  <form method="get" class="ih-bar">
+    <div class="ih-chips">
+      <input type="hidden" name="period" value="{{ period }}">
+      {% for key, text in periods %}<button type="submit" name="period" value="{{ key }}" class="ih-chip {% if key == period %}on{% endif %}">{{ text }}</button>{% endfor %}
+      <select name="server" class="ih-chip" onchange="this.form.requestSubmit()" aria-label="Servidor">
+        <option value="">Todos os servidores</option>
+        {% for s in servers %}<option value="{{ s }}" {% if s == server %}selected{% endif %}>{{ s }}</option>{% endfor %}
+      </select>
+      <select name="lobby" class="ih-chip ik-pv" onchange="this.form.requestSubmit()" aria-label="Lobby">
+        <option value="">Todos os lobbies</option>
+        {% for a in lobbies %}<option value="{{ a.pk }}" {% if a.pk|stringformat:"s" == lobby %}selected{% endif %}>{{ a.label|default:a.email }}</option>{% endfor %}
+      </select>
+    </div>
+    {% if can_see_full %}
+    <a class="ih-switch {% if full %}on{% endif %}" href="?period={{ period }}&server={{ server }}&lobby={{ lobby }}{% if not full %}&full=1{% endif %}"><span class="k"></span> IP completo <i class="bi bi-shield-lock" title="Só administrador"></i></a>
+    {% endif %}
+  </form>
+
+  {% if not timeline and not crossings %}
+  <div class="ih-card"><div class="ih-empty"><i class="bi bi-clock-history"></i> Nenhum IP registrado no período. As medições chegam com o agente 0.6.0 ou mais novo, a cada sessão de jogo.</div></div>
+  {% else %}
+  <div class="ih-cols">
+    <div class="min-w-0">
+      <div class="ih-card">
+        <h3><i class="bi bi-bar-chart-steps"></i> Linha do tempo <small>{{ start|date:"d/m" }} → {{ now|date:"d/m" }}</small></h3>
+        <div class="ih-tl">
+          <div></div>
+          <div class="ih-axis">{% for tick in axis %}<span style="left:{{ tick.left|stringformat:'s' }}%">{{ tick.text }}</span>{% endfor %}</div>
+          <div class="ih-now" style="font-weight:600;">agora</div>
+          {% for lob in timeline %}
+          <div class="ih-sep"></div>
+          <div class="ih-lobby"><span class="ih-pill lobby ik-pv"><i class="bi bi-person-badge"></i> {{ lob.account.label|default:"lobby" }}</span>{% if lob.nodes %}{{ lob.nodes|join:", " }}{% endif %}</div>
+            {% for row in lob.rows %}
+            <div class="ih-name ik-pv">{{ row.ga.name }}<small>{{ row.ga.server_id }}</small></div>
+            <div class="ih-track">
+              {% for seg in row.segments %}<span class="ih-seg{% if seg.manual %} manual{% endif %}{% if seg.cross %} cross{% endif %}" style="left:{{ seg.left|stringformat:'s' }}%;width:{{ seg.width|stringformat:'s' }}%;background-color:{{ seg.color }};" title="{{ seg.title }}">{% if seg.width > 6 %}{{ seg.label }}{% endif %}</span>{% endfor %}
+            </div>
+            <div class="ih-now">{% if row.now %}<b>{{ row.now.label }}</b><span class="ih-ip">{{ row.now.ip }}</span>{% endif %}</div>
+            {% endfor %}
+          {% endfor %}
+        </div>
+        <div class="ih-legend">
+          <span><i class="sw" style="background:#4f86b9"></i>mesma cor = mesmo IP</span>
+          <span><i class="sw" style="background:#7c3aed;background-image:repeating-linear-gradient(135deg, rgba(255,255,255,.35) 0 3px, transparent 3px 6px)"></i>controle manual</span>
+          <span><i class="sw" style="background:#fff;outline:2px solid #b91c1c"></i>cruzamento</span>
+        </div>
+      </div>
+
+      <div class="ih-card">
+        <h3><i class="bi bi-list-ul"></i> Registros <small>{{ record_count }} no período</small></h3>
+        <div style="overflow-x:auto;">
+        <table class="ih-table">
+          <thead><tr><th>Conta</th><th>IP</th><th>Proxy</th><th>Origem</th><th>Período</th><th class="ih-hide-sm">Usos</th></tr></thead>
+          <tbody>
+            {% for item in records %}
+            <tr {% if item.cross %}class="cross"{% endif %}>
+              <td><b class="ik-pv">{{ item.rec.game_account.name }}</b> <span class="ih-pill lobby ik-pv">{{ item.rec.account.label|default:"lobby" }}</span></td>
+              <td><span class="ih-dot" style="background:{{ item.color }}"></span><span class="ih-ip">{{ item.ip }}</span></td>
+              <td>{{ item.rec.proxy_label|default:"direto" }}</td>
+              <td><span class="ih-pill {% if item.rec.origin == 'manual' %}mute{% elif item.rec.origin == 'ip_sharing' %}ok{% endif %}">{{ item.rec.get_origin_display|lower }}</span></td>
+              <td>{{ item.rec.first_seen|date:"d/m H:i" }} → {{ item.rec.last_seen|date:"d/m H:i" }}</td>
+              <td class="ih-hide-sm">{{ item.rec.uses }}</td>
+            </tr>
+            {% endfor %}
+          </tbody>
+        </table>
+        </div>
+      </div>
+    </div>
+
+    <div>
+      <div class="ih-card">
+        <h3><i class="bi bi-arrow-left-right"></i> Trocas</h3>
+        {% for ev in changes %}
+        <div class="ih-ev">
+          <span class="ic {% if ev.kind == 'cross' %}bad{% elif ev.kind == 'node' %}node{% endif %}"><i class="bi {% if ev.kind == 'cross' %}bi-exclamation-octagon{% elif ev.kind == 'node' %}bi-hdd-network{% else %}bi-shuffle{% endif %}"></i></span>
+          <div class="ik-pv">{% if ev.kind == 'cross' %}<b>{{ ev.text }}</b>{% else %}<b>{{ ev.ga.name }}</b> {{ ev.text }}<br><small>{% if ev.kind == 'node' %}mudou de nó{% else %}novo IP de saída{% endif %}</small>{% endif %}</div>
+          <span class="when">{{ ev.at|date:"d/m H:i" }}</span>
+        </div>
+        {% empty %}<div class="ih-empty" style="padding:12px;">Nenhuma troca no período</div>{% endfor %}
+      </div>
+      <div class="ih-card">
+        <h3><i class="bi bi-hdd-network"></i> Saídas agora</h3>
+        {% for slot in exits_now %}
+        <div class="ih-ev">
+          <span class="ic" style="color:{{ slot.color }};"><i class="bi bi-circle-fill" style="font-size:9px"></i></span>
+          <div><b>{{ slot.label }}</b> <span class="ih-ip">{{ slot.ip }}</span><br><small class="ik-pv">{{ slot.accounts|join:", " }}</small></div>
+          <span>{% for l in slot.lobbies %}<span class="ih-pill lobby ik-pv" {% if slot.mixed %}style="background:#fee2e2;color:#b91c1c;"{% endif %}>{{ l }}</span> {% endfor %}</span>
+        </div>
+        {% empty %}<div class="ih-empty" style="padding:12px;">Nenhuma medição nas últimas 24 h</div>{% endfor %}
+      </div>
+      {% for row in crossings %}{% if not row.risk or row.obj.acknowledged_at %}
+      <div class="ih-alert soft">
+        <span class="ic"><i class="bi {% if row.agreed %}bi-shield-check{% else %}bi-info-circle{% endif %}"></i></span>
+        <div><p class="t ik-pv" style="font-size:12px;">{{ row.obj.game_account_a.name }} · {{ row.obj.game_account_b.name }}</p>
+          <p class="m"><span class="ih-ip">{{ row.ip }}</span>
+            <span class="ih-pill {% if row.agreed %}ok{% else %}mute{% endif %}">{% if row.agreed %}acordo de partilha{% elif not row.same_world %}mundos diferentes{% else %}ciente{% endif %}</span>
+            <span>{{ row.obj.first_at|date:"d/m" }} → {{ row.obj.last_at|date:"d/m" }}</span></p></div>
+      </div>
+      {% endif %}{% endfor %}
+    </div>
+  </div>
+  {% endif %}
+</section>
+{% endblock %}

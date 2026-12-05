@@ -119,6 +119,14 @@ EVENT_TYPES = [
         "icon": "bi-hdd-network",
         "field": "notify_proxy_change",
     },
+    {
+        "key": "ip_crossing",
+        "label": "Mesmo IP em donos diferentes",
+        "description": "Avisa quando duas contas de lobbies diferentes no mesmo mundo saem pelo mesmo IP, sem acordo de partilha no jogo.",
+        "category": "system",
+        "icon": "bi-sign-stop",
+        "field": "notify_ip_crossing",
+    },
 ]
 
 # N-109: a toggle and a text exist for these, but no action of the hub or of the agent sends them yet

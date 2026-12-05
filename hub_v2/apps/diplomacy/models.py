@@ -4,6 +4,7 @@ Models: DiplomacyMessage — inbox mensagens capturadas pelo agente.
 
 import json
 
+from django.conf import settings
 from django.db import models
 
 from apps.orgs.scope import OrgScopedManager
@@ -96,3 +97,47 @@ class DiplomacyMessage(UUIDTimestampModel):
     @property
     def has_actions(self) -> bool:
         return bool(self.actions)
+
+
+class ExitIPRecord(UUIDTimestampModel):
+    """N-297: an address a game account left through to reach the game, and for how long.
+
+    One row per stretch of use: the same account back on the same address after a long pause starts a new row,
+    so the history tells when, not only whether."""
+    AUTOMATION, MANUAL, IP_SHARING = "automation", "manual", "ip_sharing"
+    ORIGIN_CHOICES = [(AUTOMATION, "Automação"), (MANUAL, "Controle manual"), (IP_SHARING, "IP compartilhado")]
+
+    objects = OrgScopedManager()
+    game_account = models.ForeignKey("accounts.GameAccount", on_delete=models.CASCADE, related_name="exit_ip_records")
+    account = models.ForeignKey("accounts.Account", on_delete=models.CASCADE, related_name="exit_ip_records")
+    node = models.ForeignKey("accounts.Node", on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    ip = models.GenericIPAddressField(db_index=True)
+    proxy_label = models.CharField(max_length=24, blank=True, default="")   # "P232"; "" = no proxy of the list
+    origin = models.CharField(max_length=16, choices=ORIGIN_CHOICES, default=AUTOMATION)
+    first_seen = models.DateTimeField(db_index=True)
+    last_seen = models.DateTimeField(db_index=True)
+    uses = models.PositiveIntegerField(default=1)
+
+    class Meta:
+        ordering = ["-last_seen"]
+        indexes = [models.Index(fields=["game_account", "ip", "origin", "-last_seen"], name="diplo_exitip_ga_ip_idx")]
+
+
+class ExitIPCrossing(UUIDTimestampModel):
+    """N-297: two game accounts of different lobby accounts that left through the same address."""
+    objects = OrgScopedManager()
+    ip = models.GenericIPAddressField()
+    game_account_a = models.ForeignKey("accounts.GameAccount", on_delete=models.CASCADE, related_name="+")
+    game_account_b = models.ForeignKey("accounts.GameAccount", on_delete=models.CASCADE, related_name="+")
+    first_at = models.DateTimeField()           # the earliest use of the address by either account
+    last_at = models.DateTimeField()            # the latest
+    simultaneous = models.BooleanField(default=False)          # both on it at the same time at some point
+    together_from = models.DateTimeField(null=True, blank=True)   # the first moment both were on it
+    together_to = models.DateTimeField(null=True, blank=True)
+    acknowledged_at = models.DateTimeField(null=True, blank=True)
+    acknowledged_by = models.ForeignKey(settings.AUTH_USER_MODEL, on_delete=models.SET_NULL, null=True, blank=True, related_name="+")
+    notified_at = models.DateTimeField(null=True, blank=True)
+
+    class Meta:
+        ordering = ["-last_at"]
+        constraints = [models.UniqueConstraint(fields=["ip", "game_account_a", "game_account_b"], name="diplo_exitip_crossing_uniq")]

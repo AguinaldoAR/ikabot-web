@@ -52,6 +52,7 @@ class TelegramGlobalNotificationForm(forms.ModelForm):
             "notify_cinema_available",
             "notify_combat_report",
             "notify_proxy_change",
+            "notify_ip_crossing",
         ]
         labels = {
             "notify_attack_alert": "Alerta de ataque",
@@ -66,6 +67,7 @@ class TelegramGlobalNotificationForm(forms.ModelForm):
             "notify_cinema_available": "Cineteatro disponível",
             "notify_combat_report": "Relatório de combate",
             "notify_proxy_change": "Troca de proxy",
+            "notify_ip_crossing": "Mesmo IP em donos diferentes",
         }
 
 
@@ -89,6 +91,7 @@ class TelegramAccountConfigForm(forms.ModelForm):
             "notify_cinema_available",
             "notify_combat_report",
             "notify_proxy_change",
+            "notify_ip_crossing",
         ]
         widgets = {
             "chat_id": forms.TextInput(attrs={
@@ -111,6 +114,7 @@ class TelegramAccountConfigForm(forms.ModelForm):
             "notify_cinema_available": "Cineteatro disponível",
             "notify_combat_report": "Relatório de combate",
             "notify_proxy_change": "Troca de proxy",
+            "notify_ip_crossing": "Mesmo IP em donos diferentes",
         }
 
 
@@ -138,6 +142,7 @@ class TelegramNotificationForm(forms.ModelForm):
             "notify_cinema_available",
             "notify_combat_report",
             "notify_proxy_change",
+            "notify_ip_crossing",
         ]
         labels = {
             "enabled": "Notificações ativadas",
@@ -153,6 +158,7 @@ class TelegramNotificationForm(forms.ModelForm):
             "notify_cinema_available": "Cineteatro disponível",
             "notify_combat_report": "Relatório de combate",
             "notify_proxy_change": "Troca de proxy",
+            "notify_ip_crossing": "Mesmo IP em donos diferentes",
         }
 
 

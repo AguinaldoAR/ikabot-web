@@ -108,6 +108,16 @@ class GameSessionService:
 
         return candidates[:MAX_LOBBY_PROXY_ATTEMPTS]
 
+    def _note_exit(self, game_account_id, proxy_url: str, client) -> None:
+        """N-297: the hub keeps by which address each account leaves (measured at each login)."""
+        try:
+            from .exit_ip import TRACKER
+
+            TRACKER.note(self.hub, game_account_id, proxy_url,
+                         fresh_login=not getattr(client, "_reused_session", False))
+        except Exception:  # noqa: BLE001 - never in the way of the job
+            logging.getLogger(__name__).warning("Exit address not noted", exc_info=True)
+
     @staticmethod
     def _is_vacation_block(exc: Exception) -> bool:
         """The game's answer to a login on an account in vacation mode (nologin_umod)."""
@@ -350,7 +360,7 @@ class GameSessionService:
         for attempt_no, proxy_url in enumerate(proxy_candidates[:max_attempts], start=1):
             diagnostic = {}
             try:
-                return self._get_or_login_game_client_with_proxy(
+                client = self._get_or_login_game_client_with_proxy(
                     account_id=account_id,
                     game_account_id=game_account_id,
                     creds=creds,
@@ -361,6 +371,8 @@ class GameSessionService:
                     total_attempts=max_attempts,
                     diagnostic=diagnostic,
                 )
+                self._note_exit(game_account_id, proxy_url, client)
+                return client
             except (LoginError, requests.RequestException) as exc:
                 is_proxy_failure = self._is_proxy_failover_error(exc)
                 secrets = [creds.get('password'), creds.get('gf_token')]
@@ -452,6 +464,7 @@ class GameSessionService:
                         log("info", f"Reutilizando sessao cached via proxy {attempt_no}/{total_attempts}")
                     client.connect(server_id, cookies=cached.cookies)
                     cached.touch()
+                    client._reused_session = True       # N-297: no login, the exit measured before still holds
                     return client
 
                 if log:

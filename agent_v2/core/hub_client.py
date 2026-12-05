@@ -296,6 +296,10 @@ class HubClient:
             {"mode": "record_proxy", "reason": reason},
         )
 
+    def report_exit_ips(self, records: list[dict]) -> dict:
+        """N-297: the addresses the game sessions left through, with how many jobs used each."""
+        return self._post("/api/agent/exit-ips/", {"records": records})
+
     def reserve_lobby_proxies(self, *, account_id: str, limit: int = 3) -> dict:
         return self._post(
             f"/api/agent/accounts/{account_id}/lobby-proxies",
