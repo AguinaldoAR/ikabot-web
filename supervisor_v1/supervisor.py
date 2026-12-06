@@ -266,6 +266,21 @@ def run_provision(client) -> None:
         request("POST", f"/api/agent/supervisor/provision/{job['id']}/status/", json={"status": "failed", "message": str(exc)[:500]})
 
 
+def send_heartbeat(client, machine_id, *, collect=False):
+    payload = {"machine_id": machine_id, "version": VERSION, "image": IMAGE}
+    if collect:
+        try:
+            info = client.info()
+            payload["capacity"] = {
+                "memory_bytes": info.get("MemTotal"),
+                "cpu_count": info.get("NCPU"),
+                "running_containers": info.get("ContainersRunning"),
+            }
+        except docker.errors.DockerException:
+            logger.warning("Docker capacity read failed", exc_info=True)
+    return request("POST", "/api/agent/supervisor/heartbeat/", json=payload)
+
+
 def run():
     if not hub_url_allowed(HUB_URL) or not HOST_ID or not HOST_TOKEN:
         raise SystemExit("HUB_URL (HTTPS, or http://<service> inside the same compose), IKABOT_HOST_ID and IKABOT_HOST_TOKEN are required.")
@@ -273,18 +288,14 @@ def run():
     machine_id = str(client.info().get("ID") or "")
     if not machine_id:
         raise SystemExit("Docker engine ID is unavailable.")
-    request("POST", "/api/agent/supervisor/heartbeat/", json={
-        "machine_id": machine_id, "version": VERSION, "image": IMAGE,
-    })
+    reply = send_heartbeat(client, machine_id)
     logger.info("Enrolled host=%s engine=%s", HOST_ID, machine_id)
-    last_heartbeat = 0.0
+    last_heartbeat = time.monotonic()
     while _running:
         try:
             now = time.monotonic()
             if now - last_heartbeat >= 60:
-                request("POST", "/api/agent/supervisor/heartbeat/", json={
-                    "machine_id": machine_id, "version": VERSION, "image": IMAGE,
-                })
+                reply = send_heartbeat(client, machine_id, collect=reply.get("collect_capacity") is True)
                 last_heartbeat = now
             update = request("GET", "/api/agent/supervisor/updates/next/").get("update")
             if update:

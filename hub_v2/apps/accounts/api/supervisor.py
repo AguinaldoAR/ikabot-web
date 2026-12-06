@@ -2,6 +2,7 @@
 
 import secrets
 
+from django.conf import settings
 from django.core.exceptions import ValidationError
 from django.db import transaction
 from django.utils import timezone
@@ -54,9 +55,12 @@ class SupervisorHeartbeatView(APIView):
         host.supervisor_image = str(request.data.get("image") or "")[:255]
         host.last_seen_at = timezone.now()
         host.save(update_fields=["machine_id", "supervisor_version", "supervisor_image", "last_seen_at", "updated_at"])
+        from apps.accounts.host_capacity import record_sample
+        record_sample(host, request.data.get("capacity"), host.last_seen_at)
         return Response({
             "ok": True,
             "host_id": str(host.pk),
+            "collect_capacity": str(host.pk) == str(settings.PLATFORM_AGENT_HOST_ID),
             "managed_node_ids": [str(value) for value in host.nodes.filter(active=True).values_list("pk", flat=True)],
         })
 

@@ -137,6 +137,30 @@ class AgentUpdateTests(TestCase):
         self.assertEqual(response.status_code, 200)
         self.assertIn(str(self.node.pk), response.data["managed_node_ids"])
 
+    def test_heartbeat_records_one_sample_per_interval_for_platform_host(self):
+        from apps.accounts.models import PlatformHostSample
+
+        client = APIClient()
+        client.credentials(
+            HTTP_X_IKABOT_HOST_TOKEN=self.host.new_enrollment_token,
+            HTTP_X_IKABOT_HOST_ID=str(self.host.pk),
+        )
+        url = reverse("agent-accounts:supervisor-heartbeat")
+        payload = {
+            "machine_id": self.host.machine_id or "engine-main",
+            "capacity": {"memory_bytes": 2**33, "cpu_count": 4, "running_containers": 7},
+        }
+        with override_settings(PLATFORM_AGENT_HOST_ID=""):
+            self.assertFalse(client.post(url, payload, format="json").data["collect_capacity"])
+            self.assertFalse(PlatformHostSample.objects.exists())
+        with override_settings(PLATFORM_AGENT_HOST_ID=str(self.host.pk)), patch(
+            "apps.accounts.api.supervisor.timezone.now", return_value=timezone.now()
+        ):
+            self.assertTrue(client.post(url, payload, format="json").data["collect_capacity"])
+            self.assertEqual(client.post(url, payload, format="json").status_code, 200)
+        sample = PlatformHostSample.objects.get(host=self.host)
+        self.assertEqual((sample.memory_bytes, sample.cpu_count, sample.running_containers), (2**33, 4, 7))
+
 
 @override_settings(AGENT_TOKEN="test-agent-token", AGENT_ALLOWED_IPS="")
 class UserAgentPersistenceTests(TestCase):

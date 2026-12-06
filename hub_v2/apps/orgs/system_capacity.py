@@ -4,6 +4,7 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts import platform_agent
+from apps.accounts.models import PlatformHostSample
 from apps.proxy import platform as proxies
 from apps.proxy.models import ProxyProfile
 from apps.settings_app import maintenance
@@ -19,7 +20,11 @@ def capacity_overview():
     )
     free = proxies.platform_free().count()
     agent_count = platform_agent.running_count()
+    host = platform_agent.host()
+    samples = list(PlatformHostSample.objects.filter(host=host).order_by("-recorded_at")[:8]) if host else []
     return {
+        "host": host,
+        "host_samples": samples,
         "measured_at": now,
         "agent_limit": settings.PLATFORM_AGENT_LIMIT,
         "agent_allocated": agent_count,

@@ -195,6 +195,19 @@ class DockerHost(UUIDTimestampModel):
         return (timezone.now() - self.last_seen_at).total_seconds() < 120
 
 
+class PlatformHostSample(models.Model):
+    host = models.ForeignKey(DockerHost, on_delete=models.CASCADE, related_name="capacity_samples")
+    recorded_at = models.DateTimeField()
+    memory_bytes = models.PositiveBigIntegerField()
+    cpu_count = models.PositiveIntegerField()
+    running_containers = models.PositiveIntegerField()
+
+    class Meta:
+        constraints = [
+            models.UniqueConstraint(fields=["host", "recorded_at"], name="unique_platform_host_sample"),
+        ]
+
+
 class AgentUpdateRequest(UUIDTimestampModel):
     """One scoped request for a node updater to replace its agent container."""
     objects = OrgScopedManager()  # N-106: only the organization of whoever is logged in
