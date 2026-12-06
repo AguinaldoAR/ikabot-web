@@ -159,8 +159,12 @@ class AgentNotifyView(APIView):
             db_uuid = str(metadata.get("db_uuid") or "").strip()
             if db_uuid:
                 metadata.setdefault("reply_command", f"{reply_command} {db_uuid} <texto>")
-                metadata.setdefault("accept_command", f"{reply_command} {db_uuid} yes")
-                metadata.setdefault("decline_command", f"{reply_command} {db_uuid} no")
+                # N-104: a plain message has nothing to accept or decline (no buttons, no commands for it)
+                if metadata.get("has_actions") is not False:
+                    metadata.setdefault("accept_command", f"{reply_command} {db_uuid} yes")
+                    metadata.setdefault("decline_command", f"{reply_command} {db_uuid} no")
+            metadata.setdefault("kind", {"treaty": "Tratado", "action": "Pedido", "message": "Mensagem"}.get(
+                str(metadata.get("message_kind") or ""), ""))
 
         sent = notify(
             event_key=data["event"],

@@ -208,6 +208,8 @@ SAMPLE_CONTEXTS = {
         "ga_name": "Jogador", "server_id": "s1-br", "title": "Mudança na ilha [50:50]",
         "island": "Ilha [50:50] — Colosso", "coords": "[50:50]", "resource": "Vinho", "miracle": "Colosso",
         "changes": "➕ Fulano [ABC] colonizou Nova Polis\n🔄 Velha: Ciclano → Beltrano", "changes_count": 2,
+        "nearest": "📍 Mais perto: Atenas (Jogador), a 2,2", "nearest_city": "Atenas", "nearest_player": "Jogador",
+        "distance": "2,2", "near_count": "3",
     },
     "attack_alert": {
         "ga_name": "Jogador", "server_id": "s1-br", "mission": "Roubar", "target_city": "Atenas",
@@ -238,12 +240,13 @@ SAMPLE_CONTEXTS = {
         "ga_name": "Jogador", "server_id": "s1-br", "sender": "Fulano", "subject": "Tratado cultural",
         "game_date": "12.10.2026 18:00", "message_body": "Olá, aceita um tratado cultural?",
         "reply_command": "/responder 1234 <texto>", "accept_command": "/responder 1234 yes", "decline_command": "/responder 1234 no",
+        "kind": "Tratado", "has_actions": True,
     },
 }
 GENERIC_SAMPLE = {
     "action_name": "Check Status", "ga_name": "Cidade01", "server_id": "s1-br", "account_name": "player@email.com",
     "node_name": "node-01", "agent_name": "agent-1", "exit_code": "1", "job_id": "abc-123", "status": "error",
-    "error": "Timeout ao conectar", "title": "Aviso", "body": "Texto do aviso",
+    "error": "Timeout ao conectar", "title": "Aviso", "body": "Texto do aviso", "now": "06/12 14:30",
 }
 
 

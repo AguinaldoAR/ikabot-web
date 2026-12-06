@@ -12,7 +12,7 @@ from datetime import timedelta
 from html import escape
 
 from django.core.exceptions import ValidationError
-from django.db import transaction
+from django.db import IntegrityError, transaction
 from django.db.models import Q
 from django.utils import timezone
 
@@ -123,6 +123,8 @@ def prepare_city_scope(job, inputs):
                 scope=scope, city_id=city_id,
                 defaults={"city_name": cities[city_id][:255], "template_root_id": job.root_job_id or job.pk},
             )
+        if new_ids:
+            _offer_to_other_routines(scope, sorted(new_ids), cities)
         scope.known_ids = sorted(set(scope.known_ids) | set(cities))
         if field != "city_id":
             updated = dict(inputs, **{field: scope.approved_ids})
@@ -137,35 +139,114 @@ def prepare_city_scope(job, inputs):
     return inputs
 
 
+def _template_root(scope):
+    """The job chain a routine's new city copies its configuration from (None when the routine has no active job)."""
+    jobs = Job._base_manager.filter(workflow_id=scope.workflow_id, action_code=scope.action_code, status__in=ACTIVE)
+    if scope.field != "city_id":
+        try:
+            jobs = jobs.filter(Q(pk=scope.key) | Q(root_job_id=scope.key))
+            job = jobs.order_by("-created_at").first()
+        except (ValidationError, ValueError):
+            return None
+    else:
+        job = jobs.order_by("-created_at").first()
+    return (job.root_job_id or job.pk) if job else None
+
+
+def _offer_to_other_routines(scope, new_ids, cities):
+    """N-104: a new city is offered at once to every routine of the account that keeps a city roster, so Telegram
+    asks once for all of them instead of once per routine as each one runs."""
+    others = (CityExpansionScope._base_manager.filter(workflow__game_account_id=scope.workflow.game_account_id, enabled=True)
+              .exclude(pk=scope.pk).exclude(workflow__status__in=("finished", "cancelled", "paused")))
+    for other in others:
+        missing = [city_id for city_id in new_ids if city_id not in set(other.known_ids)]
+        if not missing:
+            continue
+        root = _template_root(other)
+        if root is None:
+            continue
+        for city_id in missing:
+            try:
+                with transaction.atomic():
+                    CityExpansionProposal._base_manager.get_or_create(
+                        scope=other, city_id=city_id, defaults={"city_name": cities[city_id][:255], "template_root_id": root},
+                    )
+            except IntegrityError:
+                pass    # that routine was dispatched at the same moment and asked itself
+
+
+def _routine_name(action_code):
+    return ACTION_CATALOG.get(action_code, {}).get("name", "Rotina")
+
+
 def notify_pending(scope_id):
+    """One message per new city of the account, listing every routine that would take it (N-104)."""
     from apps.telegram.services.bot_api import send_message
     from apps.telegram.services.config import destination_chat
 
-    for proposal in CityExpansionProposal._base_manager.filter(scope_id=scope_id, status="pending", sent_at=None).select_related("scope__workflow__game_account"):
-        workflow = proposal.scope.workflow
-        chat = destination_chat(workflow.game_account)
-        if not chat:
-            continue
+    scope = CityExpansionScope._base_manager.filter(pk=scope_id).select_related("workflow__game_account").first()
+    if scope is None:
+        return
+    game_account = scope.workflow.game_account
+    pending = (CityExpansionProposal._base_manager
+               .filter(scope__workflow__game_account_id=game_account.pk, status="pending", sent_at=None)
+               .select_related("scope").order_by("city_id", "created_at"))
+    by_city = {}
+    for proposal in pending:
+        by_city.setdefault(proposal.city_id, []).append(proposal)
+    chat = destination_chat(game_account)
+    if not chat:
+        return
+    for city_id, proposals in by_city.items():
         now = timezone.now()
-        reserved = CityExpansionProposal._base_manager.filter(pk=proposal.pk, status="pending", sent_at=None).filter(
+        ids = [p.pk for p in proposals]
+        reserved = CityExpansionProposal._base_manager.filter(pk__in=ids, status="pending", sent_at=None).filter(
             Q(last_attempt_at=None) | Q(last_attempt_at__lt=now - timedelta(minutes=5))
         ).update(last_attempt_at=now, chat_id=chat)
         if not reserved:
             continue
-        name = ACTION_CATALOG.get(proposal.scope.action_code, {}).get("name", "Rotina")
-        text = (f"🏙 <b>Nova cidade: {escape(proposal.city_name)}</b>\n"
-                f"Conta: {escape(str(workflow.game_account))}\nRotina: {escape(name)}\n"
+        first = proposals[0]
+        names = sorted({_routine_name(p.scope.action_code) for p in proposals})
+        several = len(proposals) > 1
+        text = (f"🏙 <b>Nova cidade: {escape(first.city_name)}</b>\n"
+                f"Conta: {escape(str(game_account))}\n"
+                f"{'Rotinas' if several else 'Rotina'}: {escape(', '.join(names))}\n"
                 "Incluir nas próximas execuções com a mesma configuração das cidades atuais? "
                 "A execução em andamento não muda.")
         try:
             result = send_message(chat, text, reply_markup={"inline_keyboard": [[
-                {"text": "Incluir cidade", "callback_data": f"city_yes:{proposal.pk}"},
-                {"text": "Não incluir", "callback_data": f"city_no:{proposal.pk}"},
+                {"text": "Incluir em todas" if several else "Incluir cidade", "callback_data": f"city_all:{first.pk}"},
+                {"text": "Não incluir", "callback_data": f"city_none:{first.pk}"},
             ]]})
             if result.get("ok"):
-                CityExpansionProposal._base_manager.filter(pk=proposal.pk).update(sent_at=now)
+                CityExpansionProposal._base_manager.filter(pk__in=ids).update(sent_at=now)
         except Exception:
-            logger.exception("Could not send city expansion proposal %s", proposal.pk)
+            logger.exception("Could not send city expansion proposal %s", first.pk)
+
+
+def answer_city(proposal_id, *, chat_id, accept, user_id=""):
+    """N-104: the answer to the one message of a new city goes to every routine it listed."""
+    try:
+        proposal = CityExpansionProposal.objects.select_related("scope__workflow").get(pk=proposal_id)
+    except (CityExpansionProposal.DoesNotExist, ValueError, ValidationError):
+        return False, "Solicitação não encontrada."
+    group = list(CityExpansionProposal.objects.filter(
+        scope__workflow__game_account_id=proposal.scope.workflow.game_account_id, city_id=proposal.city_id,
+        status="pending", chat_id=proposal.chat_id,
+    ).select_related("scope").order_by("created_at"))
+    if not group:
+        return answer_proposal(proposal_id, chat_id=chat_id, accept=accept, user_id=user_id)
+    done, problems = [], []
+    for item in group:
+        ok, message = answer_proposal(item.pk, chat_id=chat_id, accept=accept, user_id=user_id)
+        name = _routine_name(item.scope.action_code)
+        (done if ok else problems).append(name if ok else f"{name}: {message}")
+    if not done:
+        return False, problems[0].split(": ", 1)[-1] if len(problems) == 1 else "Nada mudou:\n" + "\n".join(problems)
+    lines = [("Incluída em " if accept else "Não incluída em ") + ", ".join(sorted(set(done))) + "."]
+    if problems:
+        lines.append("Revise no Hub: " + "; ".join(problems))
+    return True, "\n".join(lines)
 
 
 def answer_proposal(proposal_id, *, chat_id, accept, user_id=""):

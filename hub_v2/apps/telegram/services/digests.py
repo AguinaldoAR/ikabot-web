@@ -193,6 +193,55 @@ def island_context(context: dict) -> dict:
         context["coords"] = found.group(0) if found else ""
     for name in ("island", "resource", "miracle"):
         context.setdefault(name, "")
-    # the island with what is known about it, without loose separators when a part is missing
-    context["island_line"] = " · ".join(part for part in (context["island"], context["resource"], context["miracle"]) if part)
+    # the island with what is known about it, without loose separators when a part is missing; the agent's island
+    # name already carries the wonder ("Ilha [x:y] — Colosso"), so it is not said twice
+    miracle = context["miracle"] if context["miracle"] and context["miracle"] not in context["island"] else ""
+    context["island_line"] = " · ".join(part for part in (context["island"], context["resource"], miracle) if part)
+    for name in ("nearest", "nearest_city", "nearest_player", "distance", "near_count"):
+        context.setdefault(name, "")
     return context
+
+
+NEAR = 5    # islands: "close" for the count of one's own cities around
+
+
+def _snapshot_cities(raw) -> list:
+    if isinstance(raw, dict):
+        raw = raw.get("cities") if isinstance(raw.get("cities"), list) else [v for v in raw.values() if isinstance(v, dict)]
+    return [c for c in raw or [] if isinstance(c, dict)]
+
+
+def island_nearest(game_account, coords) -> dict:
+    """N-104: the player's own city closest to an island (every account of the organization in that world)."""
+    import math
+    import re
+
+    from apps.accounts.models import GameAccount
+    from apps.game.models import AccountSnapshot
+
+    out = {"nearest": "", "nearest_city": "", "nearest_player": "", "distance": "", "near_count": ""}
+    found = re.search(r"(\d+)\s*:\s*(\d+)", str(coords or ""))
+    if not found or game_account is None:
+        return out
+    x, y = int(found.group(1)), int(found.group(2))
+    accounts = GameAccount._base_manager.filter(
+        account__organization_id=game_account.account.organization_id, server_id=game_account.server_id,
+    )
+    best, near = None, 0
+    for snap in AccountSnapshot._base_manager.filter(game_account__in=accounts).select_related("game_account"):
+        for city in _snapshot_cities(snap.cities):
+            try:
+                cx, cy = int(city.get("x")), int(city.get("y"))
+            except (TypeError, ValueError):
+                continue
+            distance = math.hypot(cx - x, cy - y)
+            near += distance <= NEAR
+            if best is None or distance < best[0]:
+                best = (distance, str(city.get("name") or "?"), snap.game_account.name or snap.game_account.server_id)
+    if best is None:
+        return out
+    distance, city, player = best
+    shown = "0" if distance == 0 else f"{distance:.1f}".replace(".", ",")
+    out.update(nearest_city=city, nearest_player=player, distance=shown, near_count=str(near),
+               nearest=(f"📍 Na ilha de {city} ({player})" if distance == 0 else f"📍 Mais perto: {city} ({player}), a {shown}"))
+    return out

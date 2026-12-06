@@ -31,6 +31,8 @@ Resolution logic:
 import logging
 from typing import Any
 
+from django.utils import timezone
+
 from .bot_api import send_message, send_photo
 from .formatters import format_message
 
@@ -85,6 +87,12 @@ def notify(
     # 3. Build template context from all available objects
     # reply_markup is a Telegram-specific payload — extract before template rendering
     reply_markup = extra.pop("reply_markup", None) if extra else None
+
+    if event_key == "island_monitor" and game_account is not None and extra is not None:
+        # N-104: how close the island is to the player's own cities
+        from .digests import island_nearest
+
+        extra = {**island_nearest(game_account, extra.get("coords") or title), **extra}
 
     if event_key == "combat_report":
         from .combat import combat_context, combat_picture
@@ -203,6 +211,9 @@ def _build_template_context(
 
     if node:
         ctx["node_name"] = getattr(node, "name", "") or str(node)
+
+    # N-104: when the notice went out, in the hub's time
+    ctx["now"] = timezone.localtime().strftime("%d/%m %H:%M")
 
     if job:
         ctx["job_id"] = str(job.pk)
@@ -324,6 +335,11 @@ def _build_diplomacy_keyboard(ctx: dict) -> dict | None:
     if not uuid_match:
         return None
     uuid = uuid_match.group()
+
+    # N-104: a plain message (no treaty, no request) gets only "Responder"
+    plain = ctx.get("has_actions") is False or str(ctx.get("has_actions")).lower() == "false"
+    if plain:
+        accept_cmd = decline_cmd = ""
 
     row1 = []
     if accept_cmd:

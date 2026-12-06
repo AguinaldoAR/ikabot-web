@@ -306,7 +306,7 @@ class NotificationTemplate(TimestampModel):
         "island_monitor": {
             "icon": "🏝️",
             "title_template": "Mudança na ilha {coords}",
-            "body_template": "{island_line}\nVisto por {ga_name}\n{changes}",
+            "body_template": "{island_line}\n{nearest}\nVisto por {ga_name}\n{changes}",
         },
         # N-104: the rich target notice, piece by piece (it used to arrive as one ready-made text)
         "raid_alert": {
@@ -332,6 +332,7 @@ class NotificationTemplate(TimestampModel):
         ("{ga_name}", "Nome da conta do jogo"),
         ("{server_id}", "Servidor (ex.: s1-br)"),
         ("{account_name}", "Conta do lobby"),
+        ("{now}", "Dia e hora do envio (dd/mm hh:mm)"),
     ]
     # notices about the system, not about one game account: the common variables stay out
     SYSTEM_EVENTS = {"proxy_change", "ip_crossing"}
@@ -420,12 +421,18 @@ class NotificationTemplate(TimestampModel):
             ("{miracle}", "Maravilha da ilha"),
             ("{changes}", "Uma linha por mudança (cidade nova, sumiu, trocou de dono, batalha)"),
             ("{changes_count}", "Quantas mudanças"),
+            ("{nearest}", "Sua cidade mais perto da ilha, com a distância, numa linha"),
+            ("{nearest_city}", "Sua cidade mais perto da ilha"),
+            ("{nearest_player}", "A conta dona dessa cidade"),
+            ("{distance}", "Distância até ela (0 = mesma ilha)"),
+            ("{near_count}", "Quantas cidades suas estão a até 5 de distância"),
         ],
         "diplomacy_message": [
             ("{sender}", "Remetente"),
             ("{subject}", "Assunto"),
             ("{game_date}", "Data no jogo"),
             ("{message_body}", "Texto da mensagem"),
+            ("{kind}", "Tratado, Pedido ou Mensagem"),
             ("{reply_command}", "Comando para responder"),
             ("{accept_command}", "Comando para aceitar"),
             ("{decline_command}", "Comando para recusar"),
@@ -527,6 +534,7 @@ class NotificationTemplate(TimestampModel):
         Returns the full HTML message ready for Telegram.
         """
         import html as _html
+        import re
 
         def _esc(v):
             return _html.escape(str(v)) if v is not None else ""
@@ -565,10 +573,28 @@ class NotificationTemplate(TimestampModel):
         # Build message: icon + bold title + body
         lines = [f"{self.icon} <b>{title}</b>"]
         if body:
-            # Remove lines that are entirely empty after variable substitution
+            # Remove lines that are entirely empty after variable substitution, and (N-104) a line whose
+            # variables all came empty: "Aceitar: <code></code>" on a plain message says nothing
             body_lines = [l for l in body.split("\n") if l.strip()]
+            if body == self._fill(self.body_template, ctx):
+                kept = []
+                for template_line in self.body_template.split("\n"):
+                    names = re.findall(r"\{([a-zA-Z_][a-zA-Z0-9_]*)\}", template_line)
+                    if names and not any(str(ctx.get(name, "")).strip() for name in names):
+                        continue
+                    line = self._fill(template_line, ctx)
+                    if line.strip():
+                        kept.append(line)
+                body_lines = kept
             lines.extend(body_lines)
         return "\n".join(lines)
+
+    @staticmethod
+    def _fill(template: str, ctx) -> str:
+        try:
+            return template.format_map(ctx)
+        except (KeyError, ValueError, IndexError):
+            return template
 
     @classmethod
     def seed_defaults(cls):
