@@ -12,6 +12,7 @@ from apps.settings_app import maintenance
 
 from .models import Invite
 from .services import DEFAULT_SLUG
+from .host_estimate import estimate
 
 
 def capacity_overview():
@@ -21,18 +22,22 @@ def capacity_overview():
     )
     free = proxies.platform_free().count()
     agent_count = platform_agent.running_count()
+    slots = max(0, settings.PLATFORM_AGENT_LIMIT - agent_count)
     host = platform_agent.host()
     hosts = []
     for machine in DockerHost._base_manager.filter(active=True).select_related("organization").order_by("name"):
         collecting = enabled(machine)
         samples = list(PlatformHostSample._base_manager.filter(host=machine).order_by("-recorded_at")[:8]) if collecting else []
-        hosts.append({"host": machine, "collecting": collecting, "platform": host == machine, "samples": samples})
+        hosts.append({
+            "host": machine, "collecting": collecting, "platform": host == machine, "samples": samples,
+            "estimate": estimate(machine, now, slots) if host == machine else None,
+        })
     return {
         "hosts": hosts,
         "measured_at": now,
         "agent_limit": settings.PLATFORM_AGENT_LIMIT,
         "agent_allocated": agent_count,
-        "agent_slots": max(0, settings.PLATFORM_AGENT_LIMIT - agent_count),
+        "agent_slots": slots,
         "proxy_total": inventory.count(),
         "proxy_reserved": inventory.filter(account_reservation__isnull=False).count(),
         "proxy_free": free,

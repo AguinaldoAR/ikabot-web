@@ -4,6 +4,7 @@ import logging
 import os
 import re
 import signal
+import shutil
 import time
 from collections import defaultdict
 from concurrent.futures import ThreadPoolExecutor
@@ -336,13 +337,43 @@ def ikahub_usage(client, node_ids, project):
     if 0 < len(measure) <= 64:
         with ThreadPoolExecutor(max_workers=8) as executor:
             usage = dict(zip((c.id for c in measure), executor.map(container_usage, measure)))
+    sizes = {}
+    if measure:
+        try:
+            for entry in client.df().get("Containers") or []:
+                size = entry.get("SizeRw")
+                if isinstance(size, int) and size >= 0:
+                    sizes[entry["Id"]] = size
+        except (docker.errors.DockerException, requests.RequestException, ValueError):
+            logger.warning("Docker writable layer sizes unavailable")
     rows = []
     for component, containers in sorted(groups.items()):
         memory, cpu = zip(*(usage.get(c.id, (None, None)) for c in containers))
+        disk = [sizes.get(c.id) for c in containers]
         rows.append({"component": component, "containers": len(containers),
                      "memory_bytes": sum(memory) if None not in memory else None,
-                     "cpu_percent": round(sum(cpu), 2) if None not in cpu else None})
+                     "cpu_percent": round(sum(cpu), 2) if None not in cpu else None,
+                     "writable_bytes": sum(disk) if None not in disk else None})
     return rows
+
+
+def host_headroom(info):
+    try:
+        fields = {}
+        for line in Path("/proc/meminfo").read_text().splitlines():
+            key, _, value = line.partition(":")
+            if key in {"MemTotal", "MemAvailable"}:
+                fields[key] = int(value.split()[0]) * 1024
+        if fields["MemTotal"] != info["MemTotal"]:
+            return {}
+        result = {"available_memory_bytes": fields["MemAvailable"], "load_15m": os.getloadavg()[2]}
+        # Opt in only after confirming that the container filesystem is backed by Docker's data disk.
+        if os.environ.get("IKAHUB_DOCKER_DISK_VERIFIED") == "1":
+            disk = shutil.disk_usage("/")
+            result.update(disk_total_bytes=disk.total, disk_free_bytes=disk.free)
+        return result
+    except (OSError, KeyError, ValueError, IndexError, AttributeError):
+        return {}
 
 
 def send_heartbeat(client, machine_id, *, config=None):
@@ -358,6 +389,7 @@ def send_heartbeat(client, machine_id, *, config=None):
             payload["capacity"]["ikahub"] = ikahub_usage(
                 client, set(config.get("managed_node_ids") or []), config.get("capacity_compose_project", ""),
             )
+            payload["capacity"]["headroom"] = host_headroom(info)
         except (docker.errors.DockerException, requests.RequestException):
             logger.warning("Docker capacity read failed", exc_info=True)
     return request("POST", "/api/agent/supervisor/heartbeat/", json=payload)

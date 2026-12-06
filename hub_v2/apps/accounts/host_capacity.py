@@ -1,4 +1,5 @@
 from datetime import timedelta
+from math import isfinite
 
 from django.conf import settings
 from rest_framework import serializers
@@ -17,6 +18,19 @@ class ComponentSerializer(serializers.Serializer):
     containers = serializers.IntegerField(min_value=1, max_value=1000000)
     memory_bytes = serializers.IntegerField(min_value=0, max_value=2**63 - 1, allow_null=True)
     cpu_percent = serializers.FloatField(min_value=0, max_value=6553600, allow_null=True)
+    writable_bytes = serializers.IntegerField(min_value=0, max_value=2**63 - 1, allow_null=True, required=False)
+
+
+class HeadroomSerializer(serializers.Serializer):
+    available_memory_bytes = serializers.IntegerField(min_value=0, max_value=2**63 - 1)
+    load_15m = serializers.FloatField(min_value=0, max_value=1000000)
+    disk_total_bytes = serializers.IntegerField(min_value=1, max_value=2**63 - 1, required=False)
+    disk_free_bytes = serializers.IntegerField(min_value=0, max_value=2**63 - 1, required=False)
+
+    def validate_load_15m(self, value):
+        if not isfinite(value):
+            raise serializers.ValidationError("Carga inválida.")
+        return value
 
 
 def enabled(host):
@@ -40,6 +54,12 @@ def record_sample(host, payload, now):
         rows = components.validated_data
         if len({row["component"] for row in rows}) == len(rows):
             usage = {"components": rows, "containers": sum(row["containers"] for row in rows)}
+            headroom = HeadroomSerializer(data=payload.get("headroom"))
+            if headroom.is_valid():
+                readings = headroom.validated_data
+                if (readings["available_memory_bytes"] <= sample.validated_data["memory_bytes"]
+                        and readings.get("disk_free_bytes", 0) <= readings.get("disk_total_bytes", 0)):
+                    usage["headroom"] = readings
     _, created = PlatformHostSample.objects.get_or_create(
         host=host, recorded_at=bucket, defaults={**sample.validated_data, "ikahub": usage},
     )

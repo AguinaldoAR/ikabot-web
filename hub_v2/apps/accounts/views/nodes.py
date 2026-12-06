@@ -421,7 +421,7 @@ class NodeDeployView(PlatformNodeGuard, LoginRequiredMixin, DetailView):
         hub_url = get_setting("agent_deploy_hub_url", "").strip() or default_hub_url
         redis_url = get_setting("agent_deploy_redis_url", "").strip() or getattr(settings, "REDIS_URL", "") or "redis://redis:6379/0"
         agent_image = get_setting("agent_deploy_image", "").strip() or "blackoneal/ikabot-web-agent:latest"
-        supervisor_image = get_setting("supervisor_deploy_image", "").strip() or "blackoneal/ikabot-web-supervisor:v0.4.1"
+        supervisor_image = get_setting("supervisor_deploy_image", "").strip() or "blackoneal/ikabot-web-supervisor:v0.5.0"
         ctx["hub_url"] = hub_url
         ctx["redis_url"] = redis_url
         ctx["agent_image"] = agent_image
