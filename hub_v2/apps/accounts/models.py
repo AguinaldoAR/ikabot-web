@@ -139,6 +139,7 @@ class Node(UUIDTimestampModel):
 
 
 class DockerHost(UUIDTimestampModel):
+    capacity_enabled = models.BooleanField(default=False)
     """A Docker engine shared by one or more agent nodes."""
     objects = OrgScopedManager()  # N-106: only the organization of whoever is logged in
 
@@ -202,6 +203,7 @@ class PlatformHostSample(models.Model):
     memory_bytes = models.PositiveBigIntegerField()
     cpu_count = models.PositiveIntegerField()
     running_containers = models.PositiveIntegerField()
+    ikahub = models.JSONField(default=dict, blank=True)
 
     class Meta:
         constraints = [

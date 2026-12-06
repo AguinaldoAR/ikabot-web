@@ -39,6 +39,17 @@ class OrganizationsView(SystemOnly):
         from apps.audit.services import record
         from apps.billing.services import set_billing_open
 
+        if request.POST.get("action") in {"capacity_on", "capacity_off"}:
+            from apps.accounts.models import DockerHost
+
+            host = get_object_or_404(DockerHost._base_manager, pk=request.POST.get("host"), active=True)
+            host.capacity_enabled = request.POST["action"] == "capacity_on"
+            host.save(update_fields=["capacity_enabled", "updated_at"])
+            record("dockerhost.capacity_changed", target=host, target_label=host.name,
+                   details={"enabled": host.capacity_enabled})
+            messages.success(request, "Preferência de coleta salva.")
+            return redirect("system-organizations")
+
         on = request.POST.get("action") == "billing_open"
         set_billing_open(on)
         record("billing.subscriptions_opened" if on else "billing.subscriptions_closed", target_label="Assinaturas")

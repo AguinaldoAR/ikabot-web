@@ -5,6 +5,8 @@ import os
 import re
 import signal
 import time
+from collections import defaultdict
+from concurrent.futures import ThreadPoolExecutor
 from datetime import datetime, timezone
 from pathlib import Path
 from urllib.parse import urlsplit
@@ -266,9 +268,78 @@ def run_provision(client) -> None:
         request("POST", f"/api/agent/supervisor/provision/{job['id']}/status/", json={"status": "failed", "message": str(exc)[:500]})
 
 
-def send_heartbeat(client, machine_id, *, collect=False):
-    payload = {"machine_id": machine_id, "version": VERSION, "image": IMAGE}
-    if collect:
+COMPOSE_COMPONENTS = {
+    "hub": "hub", "gateway": "gateway", "mariadb": "database", "redis": "redis",
+    "ikabotapi": "api", "telegram": "telegram",
+    "umami": "support", "umami-db": "support", "phpmyadmin": "support",
+}
+
+
+def component_for(container, node_ids, project):
+    config = container.attrs.get("Config", {})
+    labels = config.get("Labels") or {}
+    if container.id.startswith(os.environ.get("HOSTNAME") or "no-container"):
+        return "supervisor"
+    if project and labels.get("com.docker.compose.project") == project:
+        service = labels.get("com.docker.compose.service", "")
+        if service in {"agent", "agent_rdg"}:
+            return "agent"
+        if service in COMPOSE_COMPONENTS:
+            return COMPOSE_COMPONENTS[service]
+    labeled_host = labels.get("com.ikabot.host-id")
+    if (not labeled_host or labeled_host == HOST_ID) and env_map(container).get("AGENT_NODE_ID") in node_ids:
+        return "agent"
+    return None
+
+
+def container_usage(container):
+    try:
+        stats = container.stats(stream=False)
+        mem = stats.get("memory_stats") or {}
+        memory = mem.get("usage")
+        cache = mem.get("stats") or {}
+        if memory is not None:
+            memory = max(0, memory - cache.get("total_inactive_file", cache.get("inactive_file", 0)))
+        cpu, prior = stats.get("cpu_stats") or {}, stats.get("precpu_stats") or {}
+        system, previous_system = cpu.get("system_cpu_usage"), prior.get("system_cpu_usage")
+        current = cpu.get("cpu_usage") or {}
+        used, previous_used = current.get("total_usage"), (prior.get("cpu_usage") or {}).get("total_usage")
+        cpus = cpu.get("online_cpus") or len(current.get("percpu_usage") or [])
+        percent = None
+        if None not in (system, previous_system, used, previous_used) and cpus and system > previous_system:
+            percent = round(max(0, used - previous_used) / (system - previous_system) * cpus * 100, 2)
+        return memory, percent
+    except (docker.errors.DockerException, requests.RequestException, ValueError, TypeError):
+        return None, None
+
+
+def ikahub_usage(client, node_ids, project):
+    groups = defaultdict(list)
+    for container in client.containers.list():
+        try:
+            container.reload()
+        except docker.errors.NotFound:
+            continue
+        component = component_for(container, node_ids, project)
+        if component:
+            groups[component].append(container)
+    measure = [c for group in groups.values() for c in group]
+    usage = {}
+    if 0 < len(measure) <= 64:
+        with ThreadPoolExecutor(max_workers=8) as executor:
+            usage = dict(zip((c.id for c in measure), executor.map(container_usage, measure)))
+    rows = []
+    for component, containers in sorted(groups.items()):
+        memory, cpu = zip(*(usage.get(c.id, (None, None)) for c in containers))
+        rows.append({"component": component, "containers": len(containers),
+                     "memory_bytes": sum(memory) if None not in memory else None,
+                     "cpu_percent": round(sum(cpu), 2) if None not in cpu else None})
+    return rows
+
+
+def send_heartbeat(client, machine_id, *, config=None):
+    payload = {"machine_id": machine_id, "version": VERSION, "image": IMAGE, "capacity_format": 2}
+    if config and config.get("collect_capacity") is True:
         try:
             info = client.info()
             payload["capacity"] = {
@@ -276,7 +347,10 @@ def send_heartbeat(client, machine_id, *, collect=False):
                 "cpu_count": info.get("NCPU"),
                 "running_containers": info.get("ContainersRunning"),
             }
-        except docker.errors.DockerException:
+            payload["capacity"]["ikahub"] = ikahub_usage(
+                client, set(config.get("managed_node_ids") or []), config.get("capacity_compose_project", ""),
+            )
+        except (docker.errors.DockerException, requests.RequestException):
             logger.warning("Docker capacity read failed", exc_info=True)
     return request("POST", "/api/agent/supervisor/heartbeat/", json=payload)
 
@@ -295,7 +369,7 @@ def run():
         try:
             now = time.monotonic()
             if now - last_heartbeat >= 60:
-                reply = send_heartbeat(client, machine_id, collect=reply.get("collect_capacity") is True)
+                reply = send_heartbeat(client, machine_id, config=reply)
                 last_heartbeat = now
             update = request("GET", "/api/agent/supervisor/updates/next/").get("update")
             if update:

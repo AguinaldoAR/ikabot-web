@@ -12,15 +12,47 @@ class CapacitySampleSerializer(serializers.Serializer):
     running_containers = serializers.IntegerField(min_value=0, max_value=1000000)
 
 
+class ComponentSerializer(serializers.Serializer):
+    component = serializers.ChoiceField(choices=["hub", "gateway", "database", "redis", "agent", "supervisor", "api", "telegram", "support"])
+    containers = serializers.IntegerField(min_value=1, max_value=1000000)
+    memory_bytes = serializers.IntegerField(min_value=0, max_value=2**63 - 1, allow_null=True)
+    cpu_percent = serializers.FloatField(min_value=0, max_value=6553600, allow_null=True)
+
+
+def enabled(host):
+    return host.capacity_enabled or str(host.pk) == str(settings.PLATFORM_AGENT_HOST_ID)
+
+
+def sample_interval(now):
+    return now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0)
+
+
 def record_sample(host, payload, now):
-    if not isinstance(payload, dict) or str(host.pk) != str(settings.PLATFORM_AGENT_HOST_ID):
+    if not isinstance(payload, dict) or not enabled(host):
         return
     sample = CapacitySampleSerializer(data=payload)
     if not sample.is_valid():
         return
-    bucket = now.replace(minute=now.minute // 15 * 15, second=0, microsecond=0)
+    bucket = sample_interval(now)
+    components = ComponentSerializer(data=payload.get("ikahub"), many=True, max_length=9)
+    usage = {}
+    if payload.get("ikahub") is not None and components.is_valid():
+        rows = components.validated_data
+        if len({row["component"] for row in rows}) == len(rows):
+            usage = {"components": rows, "containers": sum(row["containers"] for row in rows)}
     _, created = PlatformHostSample.objects.get_or_create(
-        host=host, recorded_at=bucket, defaults=sample.validated_data,
+        host=host, recorded_at=bucket, defaults={**sample.validated_data, "ikahub": usage},
     )
     if created:
         PlatformHostSample.objects.filter(host=host, recorded_at__lt=bucket - timedelta(days=30)).delete()
+    elif usage:
+        PlatformHostSample.objects.filter(host=host, recorded_at=bucket, ikahub={}).update(ikahub=usage)
+
+
+def collection_due(host, now, *, components=False):
+    if not enabled(host):
+        return False
+    samples = PlatformHostSample.objects.filter(host=host, recorded_at=sample_interval(now))
+    if components:
+        samples = samples.exclude(ikahub={})
+    return not samples.exists()

@@ -156,7 +156,7 @@ class AgentUpdateTests(TestCase):
         with override_settings(PLATFORM_AGENT_HOST_ID=str(self.host.pk)), patch(
             "apps.accounts.api.supervisor.timezone.now", return_value=timezone.now()
         ):
-            self.assertTrue(client.post(url, payload, format="json").data["collect_capacity"])
+            self.assertFalse(client.post(url, payload, format="json").data["collect_capacity"])
             self.assertEqual(client.post(url, payload, format="json").status_code, 200)
         sample = PlatformHostSample.objects.get(host=self.host)
         self.assertEqual((sample.memory_bytes, sample.cpu_count, sample.running_containers), (2**33, 4, 7))

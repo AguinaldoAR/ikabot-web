@@ -55,13 +55,15 @@ class SupervisorHeartbeatView(APIView):
         host.supervisor_image = str(request.data.get("image") or "")[:255]
         host.last_seen_at = timezone.now()
         host.save(update_fields=["machine_id", "supervisor_version", "supervisor_image", "last_seen_at", "updated_at"])
-        from apps.accounts.host_capacity import record_sample
+        from apps.accounts.host_capacity import collection_due, record_sample
         record_sample(host, request.data.get("capacity"), host.last_seen_at)
+        nodes = list(host.nodes.filter(active=True).values_list("pk", flat=True))
         return Response({
             "ok": True,
             "host_id": str(host.pk),
-            "collect_capacity": str(host.pk) == str(settings.PLATFORM_AGENT_HOST_ID),
-            "managed_node_ids": [str(value) for value in host.nodes.filter(active=True).values_list("pk", flat=True)],
+            "collect_capacity": collection_due(host, host.last_seen_at, components=request.data.get("capacity_format") == 2),
+            "capacity_compose_project": "ikabot-web" if str(host.pk) == str(settings.PLATFORM_AGENT_HOST_ID) else "",
+            "managed_node_ids": [str(value) for value in nodes],
         })
 
 

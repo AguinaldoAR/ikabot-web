@@ -7,6 +7,18 @@ import supervisor
 
 
 class SupervisorSafetyTests(unittest.TestCase):
+    def test_inventory_ignores_unrelated_containers_and_other_hosts_agents(self):
+        def component(env=None, **labels):
+            container = SimpleNamespace(id="12345", attrs={"Config": {"Env": env or [], "Labels": labels}})
+            return supervisor.component_for(container, {"own-node"}, "ikabot-web")
+
+        with patch.object(supervisor, "HOST_ID", "own-host"):
+            self.assertEqual(component(["AGENT_NODE_ID=own-node"]), "agent")
+            self.assertIsNone(component(["AGENT_NODE_ID=own-node"], **{"com.ikabot.host-id": "foreign"}))
+            self.assertIsNone(component(["AGENT_NODE_ID=unknown"]))
+            self.assertEqual(component(**{"com.docker.compose.project": "ikabot-web", "com.docker.compose.service": "mariadb"}), "database")
+            self.assertIsNone(component(**{"com.docker.compose.project": "other", "com.docker.compose.service": "mariadb"}))
+
     def test_only_accepts_pinned_agent_repository_digest(self):
         supervisor.validate_image("blackoneal/ikabot-web-agent@sha256:" + "a" * 64)
         for image in (

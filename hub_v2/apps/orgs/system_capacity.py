@@ -4,7 +4,8 @@ from django.db.models import Q
 from django.utils import timezone
 
 from apps.accounts import platform_agent
-from apps.accounts.models import PlatformHostSample
+from apps.accounts.models import DockerHost, PlatformHostSample
+from apps.accounts.host_capacity import enabled
 from apps.proxy import platform as proxies
 from apps.proxy.models import ProxyProfile
 from apps.settings_app import maintenance
@@ -21,10 +22,13 @@ def capacity_overview():
     free = proxies.platform_free().count()
     agent_count = platform_agent.running_count()
     host = platform_agent.host()
-    samples = list(PlatformHostSample._base_manager.filter(host=host).order_by("-recorded_at")[:8]) if host else []
+    hosts = []
+    for machine in DockerHost._base_manager.filter(active=True).select_related("organization").order_by("name"):
+        collecting = enabled(machine)
+        samples = list(PlatformHostSample._base_manager.filter(host=machine).order_by("-recorded_at")[:8]) if collecting else []
+        hosts.append({"host": machine, "collecting": collecting, "platform": host == machine, "samples": samples})
     return {
-        "host": host,
-        "host_samples": samples,
+        "hosts": hosts,
         "measured_at": now,
         "agent_limit": settings.PLATFORM_AGENT_LIMIT,
         "agent_allocated": agent_count,

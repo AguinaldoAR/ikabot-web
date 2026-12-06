@@ -43,26 +43,47 @@
       <dd class="text-xs text-muted">Banco · {{ capacity.database|filesizeformat }}</dd>
     </div>
   </dl>
-  {% if capacity.host %}
-    <details class="mt-4 border-t pt-3">
-      <summary class="cursor-pointer text-sm font-semibold text-ink">Host Docker · {{ capacity.host.name }}</summary>
-      {% if capacity.host_samples %}
-        <div class="mt-2 overflow-x-auto">
-          <table class="w-full text-left text-sm">
-            <caption class="sr-only">Últimas leituras do host Docker</caption>
-            <thead class="text-muted"><tr><th scope="col">Intervalo</th><th scope="col">RAM total</th><th scope="col">CPUs lógicas</th><th scope="col">Containers ativos</th></tr></thead>
-            <tbody>
-              {% for sample in capacity.host_samples %}
-                <tr><td class="py-1">{{ sample.recorded_at|date:"d/m H:i" }}</td><td>{{ sample.memory_bytes|filesizeformat }}</td><td>{{ sample.cpu_count }}</td><td>{{ sample.running_containers }}</td></tr>
-              {% endfor %}
-            </tbody>
-          </table>
-        </div>
-      {% else %}
-        <p class="mt-2 text-sm text-muted">Aguardando a primeira leitura de inventário do supervisor.</p>
+  {% for item in capacity.hosts %}
+    <details class="mt-4 border-t pt-3"{% if item.platform %} open{% endif %}>
+      <summary class="cursor-pointer text-sm font-semibold text-ink">{{ item.host.name }}{% if item.host.organization %} · {{ item.host.organization.name }}{% endif %}</summary>
+      {% if not item.platform %}
+        <form method="post" hx-boost="false" class="mt-3">
+          {% csrf_token %}
+          <input type="hidden" name="host" value="{{ item.host.pk }}">
+          <button class="btn btn-secondary btn-sm" name="action" value="{% if item.collecting %}capacity_off{% else %}capacity_on{% endif %}">{% if item.collecting %}Desativar coleta{% else %}Ativar coleta{% endif %}</button>
+        </form>
+      {% endif %}
+      {% if item.samples %}
+        {% with latest=item.samples.0 %}
+          <p class="mt-3 text-sm text-muted">Docker inteiro · {{ latest.running_containers }} containers ativos · {{ latest.memory_bytes|filesizeformat }} de RAM total · {{ latest.cpu_count }} CPUs lógicas. Intervalo de {{ latest.recorded_at|date:"d/m H:i" }}.</p>
+          {% if latest.ikahub.components %}
+            <div class="mt-2 overflow-x-auto">
+              <table class="w-full text-left text-sm">
+                <caption class="text-left font-semibold text-ink">IkaHub · {{ latest.ikahub.containers }} containers identificados</caption>
+                <thead class="text-muted"><tr><th scope="col">Componente</th><th scope="col">Containers</th><th scope="col">RAM em uso</th><th scope="col">CPU</th></tr></thead>
+                <tbody>
+                  {% for component in latest.ikahub.components %}
+                    <tr><td class="py-1">{{ component.component|capfirst }}</td><td>{{ component.containers }}</td><td>{% if component.memory_bytes != None %}{{ component.memory_bytes|filesizeformat }}{% else %}Indisponível{% endif %}</td><td>{% if component.cpu_percent != None %}{{ component.cpu_percent }}%{% else %}Indisponível{% endif %}</td></tr>
+                  {% endfor %}
+                </tbody>
+              </table>
+            </div>
+            <p class="mt-2 text-xs text-muted">RAM exclui o cache de arquivos inativo. 100% de CPU equivale a um núcleo.</p>
+          {% else %}
+            <p class="mt-2 text-sm text-muted">Aguardando uma leitura de consumo do supervisor 0.4.0 ou posterior.</p>
+          {% endif %}
+          <details class="mt-3">
+            <summary class="cursor-pointer text-sm text-muted">Leituras recentes do Docker</summary>
+            <ul class="mt-2 text-sm text-muted">
+              {% for sample in item.samples %}<li>{{ sample.recorded_at|date:"d/m H:i" }} · {{ sample.running_containers }} containers no Docker</li>{% endfor %}
+            </ul>
+          </details>
+        {% endwith %}
+      {% elif item.collecting %}
+        <p class="mt-2 text-sm text-muted">Aguardando a primeira leitura do supervisor.</p>
       {% endif %}
     </details>
-  {% endif %}
+  {% endfor %}
   <p class="mt-3 text-xs text-muted">Capacidade física para novos agentes: aguardando histórico de memória, CPU e disco dos hosts.</p>
 </section>
 <div class="grid gap-3">
