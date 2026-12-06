@@ -28,6 +28,7 @@ SCOPES: dict[str, tuple[str, str, bool]] = {
     # the organization column itself
     "accounts.Node": ("organization", "org", False),
     "accounts.DockerHost": ("organization", "org", False),
+    "accounts.PlatformHostSample": ("host__organization", "org", False),
     "accounts.Account": ("organization", "org", False),
     "profiles.Profile": ("organization", "org", False),
     "profiles.Preset": ("organization", "org", False),

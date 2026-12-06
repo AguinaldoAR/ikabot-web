@@ -196,6 +196,7 @@ class DockerHost(UUIDTimestampModel):
 
 
 class PlatformHostSample(models.Model):
+    objects = OrgScopedManager()
     host = models.ForeignKey(DockerHost, on_delete=models.CASCADE, related_name="capacity_samples")
     recorded_at = models.DateTimeField()
     memory_bytes = models.PositiveBigIntegerField()

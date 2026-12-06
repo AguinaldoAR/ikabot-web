@@ -21,7 +21,7 @@ def capacity_overview():
     free = proxies.platform_free().count()
     agent_count = platform_agent.running_count()
     host = platform_agent.host()
-    samples = list(PlatformHostSample.objects.filter(host=host).order_by("-recorded_at")[:8]) if host else []
+    samples = list(PlatformHostSample._base_manager.filter(host=host).order_by("-recorded_at")[:8]) if host else []
     return {
         "host": host,
         "host_samples": samples,
