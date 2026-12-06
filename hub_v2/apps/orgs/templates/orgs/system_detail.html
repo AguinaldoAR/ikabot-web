@@ -99,7 +99,23 @@
         <b class="text-ink">{{ a.account.label }}</b>{% if not a.account.active %} <span class="text-xs text-muted">desligada</span>{% endif %}
         <div class="text-xs text-muted">{{ a.worlds }} mundo{{ a.worlds|pluralize }} · {{ a.account.node.name|default:"sem nó" }}</div>
       </div>
-      {% if not row.is_platform %}
+      {% if row.is_platform %}
+        {% if a.account.platform_agent %}
+          <span class="sx-pill">
+            {% if a.node_online %}Agente conectado
+            {% elif a.provision.status == "failed" %}Falha na implantação
+            {% elif a.provision.status == "queued" %}Implantação na fila
+            {% elif a.provision.status == "running" %}Criando agente
+            {% else %}Aguardando conexão do agente{% endif %}
+          </span>
+        {% elif a.account.active %}
+          <form method="post" hx-boost="false">
+            {% csrf_token %}
+            <input type="hidden" name="account" value="{{ a.account.pk }}">
+            <button class="sx-pill" name="action" value="internal_agent_on"><i class="bi bi-cpu"></i> Implantar agente</button>
+          </form>
+        {% endif %}
+      {% else %}
       <form method="post" class="sx-row" hx-boost="false">{% csrf_token %}<input type="hidden" name="account" value="{{ a.account.pk }}">
         <button class="sx-pill{% if a.account.platform_proxies %} on{% endif %}" name="action" value="{% if a.account.platform_proxies %}proxies_off{% else %}proxies_on{% endif %}"
                 title="{% if a.account.platform_proxies %}Clique para desligar{% else %}Clique para ligar{% endif %}">

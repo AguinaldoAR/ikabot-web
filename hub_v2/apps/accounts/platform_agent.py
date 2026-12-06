@@ -110,7 +110,7 @@ def waiting_node(organization):
                                      description="Esperando a conta: cadastre a conta GameForge neste nó")
 
 
-def provision(account) -> None:
+def provision(account, *, internal=False) -> None:
     """Create the node (or take the platform node the account was registered on), move the account onto it and ask
     the supervisor for the container."""
     from core.encryption import encrypt
@@ -134,6 +134,19 @@ def provision(account) -> None:
         reason = why_not(locked)
         if reason:
             raise RuntimeError(reason)
+        if internal:
+            from django.db.models import Q
+            from apps.jobs.models import Job
+            from apps.orgs.services import DEFAULT_SLUG
+            if locked.organization.slug != DEFAULT_SLUG:
+                raise RuntimeError("A implantação interna é exclusiva da organização Principal.")
+            if not locked.active:
+                raise RuntimeError("Ative o lobby antes de implantar o agente.")
+            if Job._base_manager.filter(account=locked).filter(
+                Q(status__in=["queued", "scheduled", "running"]) | Q(lease_expires_at__gt=timezone.now())
+            ).exists():
+                raise RuntimeError("O lobby tem trabalhos pendentes ou em execução. Aguarde antes de implantar.")
+            _image()
         account.refresh_from_db()
         if is_waiting(account.node):
             node = account.node
@@ -161,7 +174,16 @@ def provision(account) -> None:
         account.platform_agent, account.platform_agent_ends_at = True, None
         account.save(update_fields=["previous_node", "node", "platform_agent_node", "platform_agent",
                                     "platform_agent_ends_at", "updated_at"])
-    _point_node_to_proxy(account, node)
+        if internal:
+            _point_node_to_proxy(account, node)
+            from apps.proxy.models import ProxyProfile
+            if not node.proxy or not ProxyProfile._base_manager.filter(
+                assigned_node=node, account_reservation__account=account,
+                active=True, last_test_status=True,
+            ).exists():
+                raise RuntimeError("Reserve um proxy saudável e livre para este lobby antes de implantar.")
+    if not internal:
+        _point_node_to_proxy(account, node)
 
 
 def validate_account_node(account, *, lock=False):

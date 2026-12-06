@@ -54,6 +54,38 @@ class Base(TestCase):
                                                     organization=self.org)
 
 
+class InternalAgentTests(Base):
+    def test_admin_provisions_principal_lobby_once_without_billing(self):
+        from django.urls import reverse
+        from apps.proxy.models import AccountProxyReservation
+
+        principal = default_organization()
+        node = Node._base_manager.create(name="principal-local", organization=principal)
+        lobby = Account._base_manager.create(node=node, organization=principal,
+            label="Lobby principal", email="principal@example.com")
+        url = reverse("system-organization", kwargs={"pk": principal.pk})
+        payload = {"action": "internal_agent_on", "account": lobby.pk}
+        self.client.force_login(self.tester)
+        self.assertEqual(self.client.post(url, payload).status_code, 404)
+        self.client.force_login(_user("internal-admin", is_superuser=True, is_staff=True))
+        self.assertContains(self.client.get(url), "Implantar agente")
+        self.assertContains(self.client.post(url, payload, follow=True), "antes")
+        lobby.refresh_from_db()
+        self.assertEqual(lobby.node_id, node.pk)
+        self.assertFalse(AgentProvisionRequest._base_manager.exists())
+        proxy = ProxyProfile._base_manager.filter(organization=principal).first()
+        AccountProxyReservation._base_manager.create(account=lobby, proxy_profile=proxy)
+        with patch("apps.billing.services.set_agent_addon") as billing:
+            for _ in range(2):
+                self.assertEqual(self.client.post(url, payload).status_code, 302)
+            billing.assert_not_called()
+        lobby.refresh_from_db()
+        self.assertTrue(lobby.platform_agent)
+        self.assertEqual(lobby.previous_node_id, node.pk)
+        self.assertEqual(AgentProvisionRequest._base_manager.filter(node=lobby.node, action="create").count(), 1)
+        self.assertContains(self.client.get(url), "Implantação na fila")
+
+
 class FreeAddonsTests(Base):
     def test_a_trial_switches_proxies_and_agent_on_without_charge(self):
         self.assertEqual(state_for(self.org).code, "trial")

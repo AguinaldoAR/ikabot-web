@@ -47,7 +47,15 @@ class OrganizationsView(SystemOnly):
 class OrganizationView(SystemOnly):
     def get(self, request, pk):
         org = get_object_or_404(Organization._base_manager, pk=pk)
-        return render(request, "orgs/system_detail.html", {"row": system.overview(org), "base_template": _base(request),
+        row = system.overview(org)
+        if row["is_platform"]:
+            from apps.accounts.models import AgentProvisionRequest
+            for item in row["accounts"]:
+                account = item["account"]
+                item["provision"] = AgentProvisionRequest._base_manager.filter(
+                    node_ref=account.platform_agent_node_id, action="create"
+                ).order_by("-created_at").first()
+        return render(request, "orgs/system_detail.html", {"row": row, "base_template": _base(request),
                                                            "today": timezone.localdate()})
 
     def post(self, request, pk):
@@ -75,6 +83,21 @@ class OrganizationView(SystemOnly):
             elif action in ("pause", "resume"):
                 system.set_active(org, action == "resume")
                 messages.success(request, "Organização reativada." if action == "resume" else "Organização pausada.")
+            elif action == "internal_agent_on":
+                from apps.accounts.platform_agent import provision
+                from apps.audit.services import record
+                from .services import DEFAULT_SLUG
+
+                if org.slug != DEFAULT_SLUG or not org.active:
+                    raise Http404()
+                account = get_object_or_404(Account._base_manager, pk=request.POST.get("account"), organization=org)
+                try:
+                    provision(account, internal=True)
+                except RuntimeError as exc:
+                    messages.error(request, str(exc))
+                else:
+                    record("organization.internal_agent_on", target=account, target_label=account.label)
+                    messages.success(request, f"{account.label}: acompanhe a implantação na lista de contas.")
             elif action in ("proxies_on", "proxies_off", "agent_on", "agent_off"):
                 from .services import DEFAULT_SLUG
 
