@@ -16,6 +16,12 @@ class SupervisorSafetyTests(unittest.TestCase):
             self.assertEqual(component(["AGENT_NODE_ID=own-node"]), "agent")
             self.assertIsNone(component(["AGENT_NODE_ID=own-node"], **{"com.ikabot.host-id": "foreign"}))
             self.assertIsNone(component(["AGENT_NODE_ID=unknown"]))
+            managed = SimpleNamespace(id="agent-managed", attrs={"Config": {
+                "Env": ["AGENT_NODE_ID=managed-node"],
+                "Labels": {"com.ikabot.host-id": "own-host"},
+                "Image": supervisor.ALLOWED_REPOSITORY + ":v1.0.0",
+            }})
+            self.assertEqual(supervisor.component_for(managed, set(), ""), "agent")
             self.assertEqual(component(**{"com.docker.compose.project": "ikabot-web", "com.docker.compose.service": "mariadb"}), "database")
             self.assertIsNone(component(**{"com.docker.compose.project": "other", "com.docker.compose.service": "mariadb"}))
 

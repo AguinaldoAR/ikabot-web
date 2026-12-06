@@ -287,7 +287,15 @@ def component_for(container, node_ids, project):
         if service in COMPOSE_COMPONENTS:
             return COMPOSE_COMPONENTS[service]
     labeled_host = labels.get("com.ikabot.host-id")
-    if (not labeled_host or labeled_host == HOST_ID) and env_map(container).get("AGENT_NODE_ID") in node_ids:
+    node_id = env_map(container).get("AGENT_NODE_ID")
+    if labeled_host and labeled_host != HOST_ID:
+        return None
+    if node_id in node_ids:
+        return "agent"
+    image = config.get("Image", "")
+    if labeled_host and node_id and (
+        image.startswith(ALLOWED_REPOSITORY + ":") or image.startswith(ALLOWED_REPOSITORY + "@sha256:")
+    ):
         return "agent"
     return None
 
