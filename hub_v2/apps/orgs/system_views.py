@@ -27,9 +27,11 @@ def _base(request) -> str:
 class OrganizationsView(SystemOnly):
     def get(self, request):
         from apps.billing.services import billing_open
+        from .system_capacity import capacity_overview
 
         rows = [system.overview(org) for org in Organization._base_manager.order_by("-created_at")]
         return render(request, "orgs/system_list.html", {"rows": rows, "base_template": _base(request),
+                                                         "capacity": capacity_overview(),
                                                          "billing_open": billing_open()})
 
     def post(self, request):
