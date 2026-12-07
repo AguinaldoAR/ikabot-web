@@ -25,6 +25,7 @@ ACTION_NAMES = {
     103: "Login Daily",
     602: "Dump Mundo",
     9002: "Revolta",
+    40: "Amigos",
 }
 
 
