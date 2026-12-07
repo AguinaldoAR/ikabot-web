@@ -3162,6 +3162,33 @@ class ConstructionPlanPreviewView(LoginRequiredMixin, View):
         return HttpResponse(html)
 
 
+# One active recurring job per subaccount + action (+ city, when there is one).
+# Left out: loops the hub already deduplicates, actions split per city and the Construction Plan.
+_RECURRING_DUP_EXEMPT = {17, 901, 902, 1002, 1003, 1006, 1018}
+
+
+def _recurring_city_key(inputs) -> str:
+    return str((inputs or {}).get("city_id") or (inputs or {}).get("city") or "")
+
+
+def _active_recurring_job(ga, action_code, action_meta, inputs):
+    if not action_meta.get("recurring") or int(action_code) in _RECURRING_DUP_EXEMPT:
+        return None
+    city = _recurring_city_key(inputs)
+    active = Job.objects.filter(
+        game_account=ga, action_code=int(action_code),
+        status__in=["queued", "scheduled", "running"],
+    ).order_by("-created_at")
+    for job in active:
+        try:
+            existing = json.loads(job.inputs_json or "{}")
+        except (ValueError, TypeError):
+            existing = {}
+        if _recurring_city_key(existing if isinstance(existing, dict) else {}) == city:
+            return job
+    return None
+
+
 class JobSubmitView(LoginRequiredMixin, View):
     """POST: creates job(s) from the dynamic form submission."""
 
@@ -3291,6 +3318,18 @@ class JobSubmitView(LoginRequiredMixin, View):
         edit_job_id = str(request.POST.get("edit_job_id") or "").strip()
         if edit_job_id:
             return self._apply_job_edit(request, edit_job_id, ga, action_code, action_meta, inputs)
+
+        # a recurring job already active on the same subaccount/action/city: update it or warn
+        if request.POST.get("dup_check"):
+            existing = _active_recurring_job(ga, action_code, action_meta, inputs)
+            if existing is not None:
+                if request.POST.get("update_existing"):
+                    return self._apply_job_edit(request, str(existing.pk), ga, action_code, action_meta, inputs)
+                return self._error(
+                    "Já existe um job ativo desta ação nesta subconta%s. Nada foi criado. "
+                    "Marque \"Se já existir, atualizar o existente\" ou edite o job pela lista."
+                    % (" (mesma cidade)" if _recurring_city_key(inputs) else "")
+                )
 
         jobs_created = self._create_jobs(ga, action_code, action_meta, inputs, construction_cities)
 
