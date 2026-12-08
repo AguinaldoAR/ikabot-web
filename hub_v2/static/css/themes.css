@@ -262,4 +262,8 @@ html.ikahub-theme-tecno .ih-track{background-color:rgba(110,231,231,.08)}
 html.ikahub-theme-tecno .ih-switch .k{background:#2a4252}
 html.ikahub-theme-tecno :is(.ikl-chip,.ikl-f){background:rgba(13,27,39,.9);border-color:rgba(110,231,231,.3)}
 html.ikahub-theme-tecno :is(.ikl-chip:hover,.ikl-row:hover,.ikl-tag){background:rgba(110,231,231,.1)}
+/* Intelligence > Targets: suggestion chips and the piracy ranking boxes are white in the template */
+html.ikahub-theme-tecno .tg-chip:not(.good):not(.bad):not(.gold):not(.sea){background:var(--bk-card)!important;border-color:var(--bk-glow)!important}
+html.ikahub-theme-tecno .tg-rank > div:not(.picked){background:var(--bk-card)!important;border-color:var(--bk-glow)!important}
+html.ikahub-theme-tecno .tg-chip.good{color:#6ee7b7!important}
 .ikahub-lang{font-size:10px;line-height:1.15;font-weight:400;letter-spacing:0;text-transform:none;opacity:.6}
